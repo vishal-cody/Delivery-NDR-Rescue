@@ -40,6 +40,12 @@ export class Window {
 export class Transport {
   constructor(key, {request=fetch, gate=new Window(), sleep=wait}={}) {
     Object.assign(this, {key, request, gate, sleep});
+    this.counts={requests:0,throttles:0,faults:0,retries:0,lastOK:null};
+  }
+  metrics() {
+    const now=this.gate.clock();
+    return {...this.counts,used:this.gate.times.filter(t=>now-t<60000).length,
+      capacity:29,pausedUntil:this.gate.until>now?this.gate.until:null};
   }
   async call(path, {data, id, background=false, trace=()=>{}}={}) {
     const headers = {Authorization:'Bearer '+this.key};
@@ -51,18 +57,26 @@ export class Transport {
     const options = {headers, method:data?'POST':'GET', body:JSON.stringify(data), redirect:'error'};
     for (let n=0; n<5; n++) {
       await this.gate.acquire(background);
+      this.counts.requests++;
+      if (n) this.counts.retries++;
       let code = 0;
       try {
         const res = await this.request('https://d2fx6o52qv8n2b.cloudfront.net/v1'+path,
           {...options,signal:AbortSignal.timeout(8000)});
         code = res.status;
-        if (res.ok) return await res.json();
+        if (res.ok) {
+          const value=await res.json();
+          this.counts.lastOK=Date.now();
+          return value;
+        }
         if (code===429) this.gate.pause(res.headers.get('retry-after'));
         else if (code<500 && code!==408) throw new Failure(code);
       } catch (err) {
         if (err instanceof Failure) throw err;
         code = 0;
       }
+      if (code===429) this.counts.throttles++;
+      else this.counts.faults++;
       trace((code ? 'HTTP '+code : 'Response lost') + (n<4?' · retry queued':' · retries exhausted'));
       if (n<4 && code!==429) await this.sleep(250*2**n + Math.random()*200);
     }

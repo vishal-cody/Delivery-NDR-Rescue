@@ -1,5 +1,8 @@
+import {showPanel} from './panels.js';
 const $=id=>document.getElementById(id);
 const paths={
+  lab:'M9 3h6m-5 0v7l-6 9q0 2 2 2h12q2 0 2-2l-6-9V3M8 14h8',
+  rank:'M3 5h11M3 11h8M3 17h4M17 20V7m-4 4 4-4 4 4',
   inbox:'M3 14l3-10h12l3 10v6H3z M3 14h5l2 3h4l2-3h5',
   chart:'M4 20V4M4 20h17M9 16v-5m5 5V6m5 10V9',
   shield:'M12 3L4 6v6q0 6 8 10 8-4 8-10V6z M8 12l3 3 5-6',
@@ -94,7 +97,16 @@ function renderStats(s) {
   ];
   $('stats').innerHTML=cards.map(([i,k,v,h])=>`<div class="stat"><span class="symbol ${i}">${icon(i)}</span><div><p>${k}</p><div class="metric"><strong>${v}</strong><small>${h}</small></div></div></div>`).join('');
 }
+let ranked=sessionStorage.order==='priority';
+$('rank').onclick=()=>{
+  ranked=!ranked; sessionStorage.order=ranked?'priority':'recent';
+  visible=80;renderList();$('list').scrollTop=0;
+  toast(ranked?'Urgent cases first · each row shows why':'Most recently updated first');
+};
 function renderList() {
+  if (!session) return;
+  $('rank').classList.toggle('applied',ranked);
+  $('rank').setAttribute('aria-pressed',String(ranked));
   const search=$('query').value.toLowerCase().trim();
   const all=session.rows.filter(r=>[r.awb,r.brand,r.city].some(v=>v.toLowerCase().includes(search)) &&
     Object.entries(filters).every(([k,v])=>!v||r[k]===v));
@@ -102,12 +114,14 @@ function renderList() {
   const groups={'All':all,'Needs desk':all.filter(r=>r.sync||['review','human'].includes(r.state)),
     'Open':all.filter(r=>['active','waiting','confirm'].includes(r.state)),'Done':all.filter(r=>['closed','stopped','resolved'].includes(r.state))};
   const rows=groups[tab];
+  if (ranked) rows.sort((a,b)=>b.priority-a.priority || (a.due||Infinity)-(b.due||Infinity) || b.updated-a.updated);
   $('count').textContent=rows.length;
   $('tabs').innerHTML=Object.keys(groups).map(label=>`<button data-tab="${label}" class="${tab===label?'on':''}">${label}${label==='Needs desk'?' '+groups[label].length:''}</button>`).join('');
   const html=rows.slice(0,visible).map(c=>`<button class="row ${selected===c.id?'selected':''}" data-id="${c.id}">
       <div class="between"><b>${esc(c.brand)}</b><small>${ago(c.updated)}</small></div>
       <div class="ref">${esc(c.awb)} · ${esc(c.city)}</div>
       <div class="between"><span>${label[c.reason]}</span>${badge(c)}</div>
+      ${c.priority>=3||ranked&&c.priority?`<div class="why rank${c.priority}">${esc(c.why)}</div>`:''}
     </button>`).join('')+(rows.length>visible?'<button id="more">Load more</button>':'')||'<div class="empty">No matching conversations</div>';
   if (html!==prevList) {$('list').innerHTML=html;prevList=html;}
 }
@@ -135,7 +149,10 @@ function renderCase(c) {
     <p>${esc(c.awb)} · ${label[c.lang]}</p></div></div>
     ${stopped?badge(c):mine?'<button data-action="resume">Release</button>':human?'<small>'+esc(c.owner)+'</small>':'<button data-action="take">'+icon('human')+'Take over</button>'}</div>`;
   if (head!==prevHead) {$('threadhead').innerHTML=head;prevHead=head;}
-  const body=JSON.stringify([c.messages,c.state,c.events,source,c.owner,name()]);
+  const left=c.due-Date.now();
+  const clock=c.due?(left<0?duration(-left)+' overdue':duration(left)+' left'):'';
+  if ($('countdown')) $('countdown').textContent=clock;
+  const body=JSON.stringify([c.messages,c.state,c.events,c.why,source,c.owner,name()]);
   if (last===body) return;
   last=body;
   const scroll=$('details').scrollTop;
@@ -165,7 +182,9 @@ function renderCase(c) {
   const payload=c.proposal?.payload;
   const check=c.operations.some(o=>o.phase==='unverified');
   $('details').innerHTML=`<section><div class="between"><h2>Shipment</h2>${badge(c)}</div>
-    <dl>${[['Reason',label[c.reason]],['City',c.city],['Payment',c.mode+' · ₹'+Number(c.amount).toLocaleString('en-IN')],['Attempt',c.attempt+' · '+stamp(c.failed)+', '+time(c.failed)]].map(([k,v])=>`<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
+    <dl>${[['Reason',label[c.reason]],['City',c.city],['Payment',c.mode+' · ₹'+Number(c.amount).toLocaleString('en-IN')],['Attempt',c.attempt+' · '+stamp(c.failed)+', '+time(c.failed)],
+      ['First contact',duration(c.reach)],...(c.dispatchAt?[['Dispatch',stamp(c.dispatchAt)+' · '+time(c.dispatchAt)]]:[])].map(([k,v])=>`<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}${c.due?`<dt>2h target</dt><dd id="countdown">${clock}</dd>`:''}</dl>
+    ${c.priority>=2?`<div class="why detailwhy rank${c.priority}">${esc(c.why)}</div>`:''}
     ${status?`<div class="proposal"><b>${icon('clock')}Awaiting confirmation</b><div>${label[status]}${payload.date?' · '+stamp(Date.parse(payload.date))+' · '+esc(payload.slot):''}</div></div>`:''}
     ${c.operations.map(o=>`<div class="proposal ${o.phase}"><b>${icon(o.phase==='verified'?'check':'clock')}${label[o.action]} · ${esc(o.phase)}</b>
       <div>${esc(o.date?o.date+' · '+o.slot:o.receipt||'TMS')} · ${o.key}</div></div>`).join('')}
@@ -196,50 +215,31 @@ $('desk').addEventListener('click',e=>{
     source=cmd; if ($('message')) $('message').value='';renderCase(current);
   } else if (cmd) act(cmd);
 });
-let assumptions=JSON.parse(sessionStorage.costs||'null');
-function costScenario(s) {
-  const values=assumptions||{message:0.30,desk:12,fixed:0};
-  const total=values.message*s.sent+values.desk*s.taken+values.fixed;
-  const estimate=s.rescued?'₹'+(total/s.rescued).toFixed(2):'—';
-  const configured=!assumptions&&s.cost!==null;
-  return '<h2>Cost per verified rescue</h2><h1>'+(configured?'₹'+s.cost.toFixed(2):estimate)+'</h1>'+
-    '<p>'+(configured?'Configured operating rates':('Illustrative estimate · ₹'+values.message+' per message · ₹'+values.desk+' per takeover · ₹'+values.fixed+' fixed'))+'</p>'+
-    '<p>'+s.sent+' outbound messages · '+s.taken+' desk takeovers · '+s.rescued+' verified rescues</p>'+
-    '<p>Finance target under ₹10. Excludes freight savings.</p><br><button id="rates">Change assumptions</button>';
-}
-function editCosts() {
-  const values=assumptions||{message:0.30,desk:12,fixed:0};
-  const inputs=[['message','Outbound message'],['desk','Human takeover'],['fixed','Fixed costs for this cohort']].map(([key,title])=>
-    '<label>'+title+' (₹)<input type="number" name="'+key+'" min="0" step="0.01" required value="'+Number(values[key])+'"></label>').join('');
-  modal('Explore costs',inputs+'<p>Changes apply to this tab only.</p>','Calculate',d=>{
-    assumptions={message:+d.message,desk:+d.desk,fixed:+d.fixed};
-    sessionStorage.costs=JSON.stringify(assumptions);extras();
-  },()=>{sessionStorage.removeItem('costs');assumptions=null;extras();});
-}
-function extras() {
-  const s=session.stats;
-  if (view==='insights') {
-    const kpis=[['First message within 30 min',s.within,s.total],['Customer replied',s.replied,s.contacted],['Verified rescue',s.rescued,s.contacted],['Return confirmed',s.returned,s.contacted],['Human takeover',s.taken,s.total]];
-    $('extra').innerHTML=`<article><h2>From failure to recovery</h2>${kpis.map(([k,a,b])=>`<div class="barrow"><div class="between">${k}<b>${a} / ${b}</b></div><progress max="${b||1}" value="${a}"></progress></div>`).join('')}</article>
-      <article>${costScenario(s)}
-      <h2>Verification</h2><p>${s.pending} shipments need a write check. A rescue counts a verified reattempt, address update or prepaid request. Final delivery and actual RTO require downstream courier scans.</p></article>`;
-    $('rates').onclick=editCosts;
-  } else if (view==='policies') {
-    const cfg=session.brands;
-    $('extra').innerHTML=`<article><h2>Brand settings</h2>${Object.entries(cfg).map(([key,v])=>{
-      const p={...cfg.default,...v};
-      return `<div class="policy"><b>${esc(key==='default'?'Default for all brands':key)}</b><p>${esc(p.tone)} · ${p.languages.map(l=>label[l]).join(', ')}</p><p>${p.actions.map(a=>label[a]).join(' · ')}</p></div>`;
-    }).join('')}</article><article><h2>Delivery rules</h2><p>Available dates in India</p><p>${session.dates.join(' · ')}</p>
-      <p>Morning, afternoon and evening slots. Sundays excluded.</p><h2>Contact policy</h2><p>One reminder, then the desk takes over. STOP blocks outbound messages across shipments. Operators cannot override an opt-out.</p><p>Phone numbers stay out of chat. Payment requests go through the transport system.</p></article>`;
-  }
-}
+const views={
+  inbox:['Delivery desk','Manage failed deliveries and track recovery.'],
+  insights:['Recovery insights','All cases in this workspace · verified TMS outcomes'],
+  policies:['Brand policies','Configure customer contact rules by brand.'],
+  ledger:['Write log','Review TMS receipts, verify retries and investigate uncertain writes.'],
+  lab:['Evaluation lab','Test conversations against the same agent that runs the desk.']
+};
 function page() {
-  if (!['inbox','policies','insights'].includes(view)) view='inbox';
-  document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on',a.dataset.view===view));
-  $('desk').hidden=view!=='inbox';$('extra').hidden=view==='inbox';$('stats').hidden=view==='policies';
-  $('title').textContent=({inbox:'Delivery desk',insights:'Recovery insights',policies:'Brand policies'})[view];
-  $('sub').textContent=({inbox:'Manage failed deliveries and track recovery.',insights:'All cases in this workspace · verified TMS outcomes',policies:'Active permissions and customer contact rules.'})[view];
-  if (session) {$('create').hidden=view!=='inbox'||!session.demo;extras();}
+  if (!Object.hasOwn(views,view)) view='inbox';
+  document.querySelectorAll('nav a').forEach(a=>{
+    const active=a.dataset.view===view;
+    a.classList.toggle('on',active);
+    if (active) a.setAttribute('aria-current','page'); else a.removeAttribute('aria-current');
+  });
+  $('desk').hidden=view!=='inbox';
+  $('extra').hidden=view==='inbox';
+  $('stats').hidden=!['inbox','insights'].includes(view);
+  $('title').textContent=views[view][0];
+  $('sub').textContent=views[view][1];
+  document.title='Relay · '+views[view][0];
+  if (!session) return;
+  $('create').hidden=view!=='inbox'||!session.demo;
+  showPanel(view,{session,api,modal,toast,esc,label,time,stamp,duration,refresh,open:id=>{
+    tab='All';filters={};$('query').value='';choose(id);location.hash='inbox';
+  }});
 }
 async function load() {
   if (!selected || busy) return;
@@ -261,5 +261,5 @@ async function refresh() {
   } catch(err){$('sync').textContent='Offline';if (!$('modal').open) toast(err.message);}
   finally {polling=false;}
 }
-window.onhashchange=()=>{view=location.hash.slice(1)||'inbox';page();refresh();};
+window.onhashchange=()=>{view=location.hash.slice(1)||'inbox';page();window.scrollTo(0,0);refresh();};
 page();refresh();setInterval(()=>{if (!document.hidden && !$('modal').open) refresh();},4000);

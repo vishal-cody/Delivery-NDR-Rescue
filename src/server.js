@@ -4,15 +4,16 @@ import { pathToFileURL } from 'node:url';
 import { timingSafeEqual } from 'node:crypto';
 import { openVault } from './postgres.js';
 import { dataKey } from './store.js';
-import { Desk,brands,reasons } from './agent.js';
+import { Desk,reasons } from './agent.js';
 import { Failure } from './tms.js';
 import { sample,seed } from './demo.js';
 import { languages } from './words.js';
 import { dates } from './understand.js';
 import { configuredInterpreter } from './interpret.js';
+import { runSuite } from './lab/index.js';
 
 const types={html:'text/html',js:'text/javascript',css:'text/css',svg:'image/svg+xml'};
-const assets=new Set(['index.html','app.js','style.css','chat.html','chat.js','mark.svg']);
+const assets=new Set(['index.html','app.js','panels.js','style.css','chat.html','chat.js','mark.svg']);
 const json='application/json';
 function send(res,status,obj,type=json) {
   res.writeHead(status,{'Content-Type':type+'; charset=utf-8','Cache-Control':'no-store',
@@ -39,40 +40,7 @@ async function body(req) {
     return value;
   } catch {throw new Failure(400);}
 }
-const rescue=['reattempt','address_update','prepaid'];
-const money=name=>Math.max(0,Number(process.env[name]||0)||0);
-function report(cases) {
-  let contacted=0,replied=0,rescued=0,within=0,pending=0,sent=0,taken=0,returned=0;
-  const times=[];
-  for (const c of cases) {
-    const first=c.messages[0];
-    if (first) {contacted++; if (first.at-c.failed<=1800000 && c.failed<=first.at) within++;}
-    if (c.replied) replied++;
-    sent+=c.messages.filter(m=>m.sender!=='customer').length;
-    if (c.events.some(e=>e.label.startsWith('Human takeover'))) taken++;
-    if (c.resolved) times.push(c.resolved-c.created);
-    if (c.operations.some(o=>rescue.includes(o.action) && o.phase==='verified')) rescued++;
-    if (c.operations.some(o=>o.action==='rto' && o.phase==='verified')) returned++;
-    if (c.operations.some(o=>o.phase!=='verified')) pending++;
-  }
-  times.sort((a,b)=>a-b);
-  const mid=times.length/2;
-  const median=times.length?(times[Math.ceil(mid)-1]+times[Math.floor(mid)])/2:null;
-  const cost=money('MESSAGE_INR')*sent+money('TAKEOVER_INR')*taken+money('FIXED_INR');
-  return {total:cases.length,contacted,replied,resolved:times.length,within,rescued,returned,median,sent,taken,pending,
-    rescuePct:contacted?100*rescued/contacted:0,cost:rescued && cost?cost/rescued:null};
-}
-function summary(c) {
-  const {id,awb,brand,city,lang,state,reason,updated,outcome,owner}=c;
-  const sync=c.operations.some(o=>o.phase!=='verified');
-  return {id,awb,brand,city,lang,state,reason,updated,outcome,owner,sync};
-}
-function detail(c) {
-  const {ticket,ndr,events,amount,mode,attempt,created,failed,proposal,messages}=c;
-  return {...summary(c),ticket,ndr,events,amount,mode,attempt,created,failed,proposal,messages,
-    operations:c.operations.map(({key,action,phase,receipt,payload})=>({key:key.slice(0,8),action,phase,receipt,
-      slot:payload.slot,date:payload.date}))};
-}
+import {summary,detail,report,audit} from './operations.js';
 const equal=(a,b)=>Buffer.byteLength(a)===Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a),Buffer.from(b));
 export function api(desk,{token='',key='',evalOn=false,health={}}={}) {
   const scope=desk.scope(key);
@@ -115,10 +83,22 @@ export function api(desk,{token='',key='',evalOn=false,health={}}={}) {
       if (token && !equal(auth,'Bearer '+token)) throw new Failure(401);
       if (!token && !/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host||'')) throw new Failure(403);
       if (post && req.headers.origin && new URL(req.headers.origin).host!==req.headers.host) throw new Failure(403);
+      if (post && path==='/api/lab/run') return send(res,200,await runSuite(b.suite));
+      if (post && path==='/api/policies') {
+        const saved=await desk.setPolicy(scope,string(b.brand,120),b.rule);
+        return send(res,200,saved);
+      }
+      if (!post && path==='/api/operations') {
+        const all=[...desk.cases.values()].filter(c=>c.tenant===scope);
+        return send(res,200,{operations:audit(all)});
+      }
       if (!post && path==='/api/desk') {
         const all=[...desk.cases.values()].filter(c=>c.tenant===scope);
-        return send(res,200,{stats:report(all),rows:all.map(summary).sort((a,b)=>b.updated-a.updated),
-          demo:!key,brands,health,dates:dates(desk.now())});
+        const now=desk.now();
+        const stats=report(all,now);
+        const transport=desk.clients.get(scope)?.metrics?.();
+        return send(res,200,{stats,rows:all.map(c=>summary(c,now)).sort((a,b)=>b.updated-a.updated),
+          demo:!key,brands:desk.policies.list(scope,all),health:{...health,transport},dates:dates(now)});
       }
       if (!key && post && path==='/api/demo') {
         if (!reasons.includes(b.reason) || !languages.includes(b.lang)) throw new Failure(400);
@@ -137,12 +117,13 @@ export function api(desk,{token='',key='',evalOn=false,health={}}={}) {
         if (!key && b.command==='simulate') await desk.receive(c.id,string(b.text));
         else await desk.ops(c.id,b.command,string(b.owner,50),b.command==='send'?string(b.text):undefined);
       }
-      return send(res,200,detail(c));
+      return send(res,200,detail(c,desk.now()));
     } catch (err) {
       const status=err instanceof Failure?err.status:500;
       send(res,status,{error:({400:'Check the submitted fields.',401:'Enter a valid access token.',403:'Access denied.',
         404:'Conversation or route unavailable.',409:'This action is unavailable. Refresh the case or check the owner.',
-        422:'Message blocked by desk policy.',503:'Transport temporarily unavailable.'})[status]||'Unable to complete this request.'});
+        422:'Message or setting blocked by desk policy.',429:'A run is already active. Try again shortly.',
+        502:'Pilot file unavailable or invalid. Check the archive and retry.',503:'Service temporarily unavailable.'})[status]||'Unable to complete this request.'});
     }
   });
 }

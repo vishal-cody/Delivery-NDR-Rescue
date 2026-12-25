@@ -1,35 +1,50 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { Policies } from './policies.js';
 import { Failure, matches, Simulator, Transport } from './tms.js';
 import { say, languages } from './words.js';
 import * as n from './understand.js';
 import { Interpreter } from './interpret.js';
 
-export const brands=JSON.parse(readFileSync(new URL('../brands.json',import.meta.url)));
-export const rules=brand=>({...brands.default,...brands[brand]});
 export const reasons=['CUSTOMER_NOT_REACHABLE','ADDRESS_ISSUE','CUSTOMER_REFUSED','COD_NOT_READY','FUTURE_DELIVERY_REQUESTED'];
 const minutes=60000;
 const closed=new Set(['resolved','closed','stopped']);
 const addressKeys=['line1','landmark','pincode'];
 const languageCode={hing:'hinglish',hi:'hi',en:'en',hinglish:'hinglish',ta:'ta'};
-function opening(c) {
-  const policy=rules(c.brand);
+function opening(c,policy) {
   let key=c.reason;
   if (key==='COD_NOT_READY' && !policy.actions.includes('prepaid')) key='when';
   if (key==='ADDRESS_ISSUE' && !policy.actions.includes('address_update')) key='when';
+  const blocked=(key==='CUSTOMER_REFUSED'&&!policy.actions.includes('rto')) ||
+    (!policy.actions.includes('reattempt') && !['ADDRESS_ISSUE'].includes(key));
+  if (blocked) key='restricted';
   return [policy.tone==='warm'?say(c,'hello'):'',say(c,'intro'),say(c,key),
     ['CUSTOMER_NOT_REACHABLE','FUTURE_DELIVERY_REQUESTED','when'].includes(key)?say(c,'slots'):'',
-    c.unknown?'English · हिन्दी · Hinglish · தமிழ்':''].filter(Boolean).join(' ');
+    c.unknown?policy.languages.map(lang=>({en:'English',hi:'हिन्दी',hinglish:'Hinglish',ta:'தமிழ்'})[lang]).join(' · '):''].filter(Boolean).join(' ');
 }
 
 export class Desk {
   constructor(store,{now=Date.now,makeClient=key=>new Transport(key),reminder=60,escalate=60,ai=new Interpreter()}={}) {
     Object.assign(this,{store,now,makeClient,reminder,escalate,ai});
+    this.policies=new Policies(store);
     this.cases=new Map();
+    this.lookups=new Map();
     this.clients=new Map([['demo',new Simulator(store)]]);
     this.index=new Map();
     this.queue=new Map();
     for (const c of store.all()) this.indexCase(c);
+  }
+  rules(c) {return this.policies.get(c.tenant,c.brand);}
+  async setPolicy(tenant,brand,rule) {
+    if (!Object.hasOwn(this.policies.list(tenant,[...this.cases.values()].filter(c=>c.tenant===tenant)),brand)) throw new Failure(404);
+    const next=await this.policies.set(tenant,brand,rule,this.now());
+    for (const c of this.cases.values()) {
+      if (c.tenant!==tenant || c.brand!==brand || !c.proposal) continue;
+      if (next.actions.includes(c.proposal.action) && next.languages.includes(c.lang)) continue;
+      await this.serial(c.id,row=>{
+        if (row.proposal && row.state==='confirm') this.handoff(row,'Brand policy changed');
+      });
+    }
+    return next;
   }
   scope(key) { return key?this.store.ref('tenant:'+key):'demo'; }
   client(tenant) {
@@ -74,8 +89,13 @@ export class Desk {
   }
   async start(awb,key) {
     const tenant=this.scope(key);
-    const transport=this.clients.get(tenant)||this.makeClient(key);
-    const row=await transport.lookup(awb);
+    // Share a rate window during concurrent first lookups. Never persist an invalid key.
+    const lookup=this.lookups.get(tenant)||{client:this.clients.get(tenant)||this.makeClient(key),users:0};
+    this.lookups.set(tenant,lookup);lookup.users++;
+    const transport=lookup.client;
+    let row;
+    try {row=await transport.lookup(awb);}
+    finally {if (--lookup.users===0) this.lookups.delete(tenant);}
     if (!this.clients.has(tenant)) {
       this.store.put('key:'+tenant,key);
       this.clients.set(tenant,transport);
@@ -92,7 +112,7 @@ export class Desk {
     if (existing) return this.get(existing);
     const contact=this.store.ref(tenant+':'+(row.customer?.phone?.replace(/\D/g,'').slice(-10)||row.awb));
     const pref=languageCode[row.customer?.preferred_language];
-    const policy=rules(row.brand);
+    const policy=this.policies.get(tenant,row.brand);
     const lang=pref && policy.languages.includes(pref)?pref:policy.languages[0];
     const at=this.now();
     const c={
@@ -100,7 +120,7 @@ export class Desk {
       brand:row.brand,reason:row.reason_code,lang,unknown:!pref,city:row.address?.city||'',
       amount:row.cod_amount,mode:row.payment_mode,attempt:row.attempt_no||1,
       state:'waiting',messages:[],events:[],draft:{},operations:[],created:at,updated:at,
-      failed:Date.parse(row.attempted_at)||at
+      failed:Date.parse(row.attempted_at)||at,dispatchAt:Date.parse(row.dispatch_at)||null
     };
     c.events.push({at:c.failed,label:'Delivery attempt failed'});
     this.log(c,'NDR received');
@@ -108,7 +128,7 @@ export class Desk {
       this.store.put('block:'+contact,true);
       c.state='stopped'; this.log(c,'Suppressed by opt-out');
     } else {
-      this.send(c,opening(c));
+      this.send(c,opening(c,this.rules(c)));
       c.events.at(-1).label='First message sent';
     }
     this.indexCase(c);
@@ -116,7 +136,7 @@ export class Desk {
     return c;
   }
   handoff(c,label,reply='handoff') {
-    c.state='review'; c.owner=null; c.proposal=null;
+    c.state='review'; c.owner=null; c.proposal=null; c.reviewReason=label;
     this.log(c,label);
     if (reply) this.send(c,say(c,reply));
   }
@@ -124,7 +144,7 @@ export class Desk {
     return {date:p.date,slot:action==='reattempt'?say(c,p.slot):'',address:[p.line1,p.landmark,p.city,p.pincode].join(', ')};
   }
   propose(c,action,payload) {
-    if (!rules(c.brand).actions.includes(action) || (action==='prepaid' && c.mode!=='COD')) {
+    if (!this.rules(c).actions.includes(action) || (action==='prepaid' && c.mode!=='COD')) {
       return this.handoff(c,'Action requires desk review');
     }
     c.state='confirm';
@@ -174,7 +194,7 @@ export class Desk {
       c.replied=true;
       this.log(c,'Customer replied');
       const lang=n.language(t,c.lang);
-      if (languages.includes(lang) && rules(c.brand).languages.includes(lang)) c.lang=lang;
+      if (languages.includes(lang) && this.rules(c).languages.includes(lang)) c.lang=lang;
       if (n.optout.test(t)) {
         this.send(c,say(c,'stop'));
         this.store.put('block:'+c.contact,true);
@@ -190,10 +210,10 @@ export class Desk {
         if (c.state==='resolved' && !n.affirmative(t) && (change.date || change.slot ||
             n.addressCue.test(t) || n.refuse.test(t) || n.help.test(t) ||
             /wrong|mistake|change|instead|गलत|தவறு|galat|cancel/i.test(t)))
-          this.handoff(c,'Customer disputed a verified action');
+          { c.disputed=true; this.handoff(c,'Customer disputed a verified action'); }
         return;
       }
-      if (!rules(c.brand).languages.includes(lang)) return this.handoff(c,'Language requires specialist');
+      if (!this.rules(c).languages.includes(lang)) return this.handoff(c,'Language requires specialist');
       if (n.abusive.test(t)) {
         c.state='closed'; c.proposal=null; c.outcome='close_politely';
         this.send(c,say(c,'abuse')); this.log(c,'Closed after abuse'); return;
@@ -223,7 +243,7 @@ export class Desk {
         c.draft={}; c.asking=null;
         return this.send(c,say(c,'redirect'));
       }
-      if (/^(?:english|hindi|tamil|hinglish|हिंदी|हिन्दी|தமிழ்)$/i.test(t)) return this.send(c,opening(c));
+      if (/^(?:english|hindi|tamil|hinglish|हिंदी|हिन्दी|தமிழ்)$/i.test(t)) return this.send(c,opening(c,this.rules(c)));
       if (n.offTopic.test(t) || ambiguous) return this.redirect(c);
       let intent=n.predict(t);
       const cancel=(!correction && !cash && n.refuse.test(t)) || (c.reason==='CUSTOMER_REFUSED' && n.negative.test(t));
@@ -288,7 +308,7 @@ export class Desk {
   }
   async commit(c,{action,payload}) {
     if (action!=='opt_out') {
-      if (!rules(c.brand).actions.includes(action) || this.stopped(c) || c.operations.some(o=>o.action!=='opt_out'))
+      if (!this.rules(c).actions.includes(action) || !this.rules(c).languages.includes(c.lang) || this.stopped(c) || c.operations.some(o=>o.action!=='opt_out'))
         return this.handoff(c,'Blocked a conflicting operation');
       if (action==='reattempt' && !n.dates(this.now()).includes(payload.date)) return this.invalidDate(c);
     }
@@ -305,7 +325,10 @@ export class Desk {
   }
   async execute(c,op,recovering=false) {
     const tms=this.client(c.tenant);
-    const trace=label=>this.log(c,label);
+    const trace=label=>{
+      if (/retry/i.test(label)) op.retries=(op.retries||0)+1;
+      this.log(c,label);
+    };
     const opt=op.action==='opt_out';
     let snapshot,rejected=false;
     try {
@@ -373,6 +396,7 @@ export class Desk {
     return this.serial(id,c=>{
       if (this.stopped(c) || c.state==='syncing') throw new Failure(409);
       if (command==='take' && (!c.owner || c.owner===owner)) {
+        c.reviewReason||='Manual takeover';
         c.owner=owner; c.state='human'; c.proposal=null; c.draft={}; c.asking=null;
         this.log(c,'Human takeover · automation paused'); return;
       }

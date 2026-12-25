@@ -1,4 +1,5 @@
 const phrases = {
+  restricted:['We couldn’t complete the delivery. Tell us how we can help or ask for our team.', 'Delivery nahi ho paayi. Kaise madad karein? Aap team se bhi baat kar sakte hain.', 'डिलीवरी नहीं हो पाई। बताएं हम कैसे मदद कर सकते हैं या टीम से बात करें।', 'டெலிவரி முடியவில்லை. எப்படி உதவலாம்? எங்கள் குழுவையும் அணுகலாம்.'],
   keepCash:['Cash on delivery is still selected.', 'Payment cash on delivery hi rahega.', 'भुगतान डिलीवरी पर नकद ही रहेगा।', 'டெலிவரியின் போது பணமாகச் செலுத்தலாம்.'],
   window:['I can request a time slot, but can’t guarantee the exact hour.', 'Slot chun sakte hain, exact time ki guarantee nahi hai.', 'हम समय का स्लॉट चुन सकते हैं। ठीक उसी घंटे की गारंटी नहीं है।','குறிப்பிட்ட நேரத்திற்கு உத்தரவாதம் இல்லை. நேரப் பகுதியை மட்டும் தேர்ந்தெடுக்கலாம்.'],
   hello:['Hi!','Namaste!','नमस्ते!','வணக்கம்!'],

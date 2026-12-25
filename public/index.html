@@ -8,7 +8,7 @@
 <body>
 <header><div class="wrap bar">
   <a href="#inbox" class="logo"><img src="/mark.svg" width="34" height="34" alt="">Relay</a>
-  <nav><a href="#inbox" data-view="inbox"><span data-icon="inbox"></span>Inbox</a><a href="#insights" data-view="insights"><span data-icon="chart"></span>Insights</a><a href="#policies" data-view="policies"><span data-icon="shield"></span>Policies</a></nav>
+  <nav><a href="#inbox" data-view="inbox"><span data-icon="inbox"></span>Inbox</a><a href="#insights" data-view="insights"><span data-icon="chart"></span>Insights</a><a href="#policies" data-view="policies"><span data-icon="shield"></span>Policies</a><a href="#ledger" data-view="ledger"><span data-icon="box"></span>Write log</a><a href="#lab" data-view="lab"><span data-icon="lab"></span>Eval lab</a></nav>
   <div class="right"><span id="sync"></span><button class="avatar" id="account" title="Desk profile">OP</button></div>
 </div></header>
 <main class="wrap">
@@ -19,7 +19,7 @@
   <div id="desk" class="workspace">
     <aside class="queue pane">
       <div class="queuehead">
-        <div class="between"><h2>Conversations <small id="count"></small></h2><button id="filter" class="iconbtn" aria-label="Filter conversations" title="Filters"><span data-icon="filter"></span></button></div>
+        <div class="between"><h2>Conversations <small id="count"></small></h2><div class="tools"><button id="rank" class="iconbtn" aria-pressed="false" aria-label="Prioritise urgent cases" title="Prioritise urgent cases"><span data-icon="rank"></span></button><button id="filter" class="iconbtn" aria-label="Filter conversations" title="Filters"><span data-icon="filter"></span></button></div></div>
         <div class="search"><span data-icon="search"></span><input type="search" id="query" placeholder="Search AWB, brand or city" aria-label="Search AWB, brand or city"></div>
         <div class="tabs" id="tabs"></div>
       </div>
