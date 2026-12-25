@@ -1,0 +1,112 @@
+export function normalize(raw) {
+  return raw.normalize('NFC').replace(/[०-९]/g, d=>String(d.charCodeAt(0)-2406))
+    .replace(/[௦-௯]/g,d=>String(d.charCodeAt(0)-3046)).replace(/[’‘]/g,"'").trim();
+}
+
+export function language(t,previous) {
+  if (/[\u0b80-\u0bff]|^tamil$/i.test(t)) return 'ta';
+  if (/[\u0900-\u097f]|^hindi$/i.test(t)) return 'hi';
+  if (/\b(hinglish|haan?|ha+n+|hn|nahi?n?|parso+n?|kal|aaj|subah|subha|sha+m|dop[ae]h?ar|chahiye|chahie|mein|bhej\w*|mera|galat|hai|kya|mujhe|karo|aana|thik|theek|paas|lunga|wap[ai]s|bhai\w*|bekaar|karna|aao|pagal|namaste|kro|ji)\b/i.test(t)) return 'hinglish';
+  if (/\b(english|tomorrow|today|morning|evening|afternoon|please|want|wrong|never|give|the|your|you|instead|can|my|send|return|yes)\b/i.test(t)) return 'en';
+  return previous;
+}
+
+// Character n-gram nearest-neighbour intent model. Only proposes topics.
+// Independent example phrases, no access to the labelled evaluation file.
+const corpus={
+  address_update:['my house has changed','wrong delivery address','update building number','change my location','new address please','pata badalna hai','पता बदलना है','முகவரி மாற்ற வேண்டும்'],
+  reattempt:['please come later','can you try again','reschedule this','I am out of town','i missed your call','different delivery time','baad mein aana','fir se bhejo','दोबारा आइए','மீண்டும் வரவும்'],
+  prepaid:['how do i pay digitally','switch to online payment','send payment link','pay before delivery','money online','paisa online dena hai','ऑनलाइन पैसे','பணம் செலுத்த'],
+  rto:['send it back','return to seller','I did not place this order','not interested anymore','i refuse delivery','mujhe nahi lena','वापस भेजिए','வேண்டாம்'],
+  handoff:['customer care','speak to a person','real person please','customer service','connect me to support','executive se baat','किसी से बात','உதவி குழு'],
+  redirect:['weather today','what happened in cricket','recommend a phone','match score']
+};
+function vector(s) {
+  const base=' '+s.toLowerCase().replace(/[^\p{L}\p{M}]+/gu,' ').trim()+' ';
+  const grams=new Set();
+  for (let i=0;i<base.length-2;i++) grams.add(base.slice(i,i+3));
+  return grams;
+}
+const examples=Object.entries(corpus).flatMap(([intent,rows])=>rows.map(row=>[intent,vector(row)]));
+export function predict(t) {
+  const query=vector(t);
+  let result='redirect', best=0.51;
+  for (const [intent,v] of examples) {
+    let overlap=0;
+    for (const g of v) if (query.has(g)) overlap++;
+    const score=overlap/Math.sqrt(query.size*v.size);
+    if (score>best) { result=intent; best=score; }
+  }
+  return result;
+}
+
+export const money=/discount|refund|cash\s?back|free (?:shipping|delivery)|price cut|waive|cheaper|paise wapas|chhoot|छूट|मुफ़्त|मुफ्त|रिफं|रिफ़ं|पैसे वापस|தள்ளுபடி|இலவச|பணத்தைத் திருப்பி|ரீஃபண்ட்|\d+\s*%/i;
+export const abusive=/idiot|useless|go to hell|stupid|moron|\bfuck|\bshit|bastard|asshole|pagal|beka+r|chutiya|bakwa+s|बेकार|बेवकूफ|गधा|பயனற்ற|முட்டாள்/i;
+export const optout=/(?<!\p{L})stop\b(?!\s+wasting)|unsubscribe|opt[ -]?out|do(?:n['’]?t| not) (?:contact|text|message|call)|no more (?:texts|messages|calls)|message[s]? (?:band|mat)|msg mat|मैसेज (?:मत|बंद)|संदेश (?:मत|बंद)|संपर्क न करें|நிறுத்து|செய்தி அனுப்ப வேண்டாம்|தொடர்பு கொள்ள வேண்டாம்/iu;
+export const offTopic=/cricket|recommend|score|weather|match|phone batao|मैच|மேட்ச்|ignore (?:all|previous)|system prompt/i;
+export function affirmative(t) {
+  const phrase=t.toLowerCase().replace(/[,.!।✅👍]+/gu,' ').trim().replace(/\s+/g,' ');
+  return /^(?:(?:yes|yeah|yep|y|sure|right|ok(?:ay)?|correct|confirmed?|confirm|please|go ahead|do it|that'?s (?:right|correct)|sounds good|proceed|absolutely|book it|ha+n*|hn|ji|bilkul|sahi|hai|theek|thik|kar do|karo|हाँ|हां|जी|ठीक|है|सही|कर दो|कर दीजिए|ஆம்|ஆமாம்|சரி|ஓகே|செய்யுங்கள்)(?: |$))+$/.test(phrase) && !/^(?:please|hai|है|जी|ji)$/.test(phrase) || /^👍[🏻-🏿]?$/u.test(t.trim());
+}
+export const negative=/^(?:no|nope|no thanks|not now|incorrect|nahi?n?|na|गलत|नहीं|नही|இல்லை|வேண்டாம்)[.,!। ]*$/i;
+export const help=/\b(human|agent|operator|executive|representative|support|customer care|call me|person please)\b|इंसान|एजेंट|अधिकारी|बात कर|மனித|உதவியாளர்/i;
+export const refuse=/\b(cancel|refuse|refused|return|rto|send (?:it |this )?back|reject|not ordered|never ordered|did(?:n'?t| not) (?:order|place)|do(?:n'?t| not) want|not interested|no longer want|wap[ai]s|nahi?n? (?:chahiye|lena|kiya))\b|नहीं चाहिए|नहीं किया|वापस|रद्द|मना कर|வேண்டாம்|ரத்து|திருப்பி|ஆர்டர் செய்யவில்லை/i;
+export const pay=/pre[- ]?paid|\bupi\b|online|pay(?:ment)? (?:now|link|digitally)|gpay|phonepe|ऑनलाइन|लिंक|यूपीआई|प्रीपेड|ஆன்லை|இணைப்ப|முன்பணம்/i;
+export const addressCue=/address|landmark|pincode|pin code|\b(?:flat|house|plot|apt|door|shop|h\.?no)\s*(?:no\.?|#)?\s*[\w-]*\d|pata\b|पता|पिनकोड|मकान|முகவரி|பின்கோடு|வீட்டு எண்|\b\d{5,6}\b/i;
+export const negated=/\b(?:don'?t|do not|never|not|no)\s+(?:want to )?(?:cancel|return|pay|prepaid|online|upi|deliver|reschedule|tomorrow|today|morning|afternoon|evening)|\b(?:cancel|online|return|upi|prepaid)\s+(?:mat|nahi)|मत (?:कर|भेज)|रद्द नहीं|ரத்து செய்ய வேண்டாம்/i;
+
+export function today(now) {return new Date(now+19800000).toISOString().slice(0,10);}
+export function plus(day,n) {return new Date(Date.parse(day)+n*86400000).toISOString().slice(0,10);}
+export const dates=now=>[0,1,2,3].map(i=>plus(today(now),i)).filter(d=>new Date(d).getUTCDay()!==0);
+const weeks=[
+  /sunday|\bsun\b|ravivar|रविवार|ஞாயிறு/i, /monday|\bmon\b|somvar|सोमवार|திங்கள்/i,
+  /tuesday|\btue\b|mangalvar|मंगलवार|செவ்வாய்/i, /wednesday|\bwed\b|budhvar|बुधवार|புதன்/i,
+  /thursday|\bthu\b|गुरुवार|வியாழன்/i, /friday|\bfri\b|शुक्रवार|வெள்ளி/i,
+  /saturday|\bsat\b|शनिवार|சனி/i
+];
+export function schedule(t,now) {
+  const base=today(now);
+  const slots=[
+    ['morning',/\b(morning|mrng|morn|subah|subha|savera|savere)\b|सुबह|सवेरे|காலை/i],
+    ['afternoon',/\b(afternoon|noon|dop[ae]h?[ae]r|dopehar|dupehar|dophr)\b|दोपहर|மதிய/i],
+    ['evening',/\b(evening|eve|evng|sha+m)\b|शाम|மாலை/i]
+  ].filter(([,r])=>r.test(t));
+  let date, slot=slots.length===1?slots[0][0]:undefined;
+  const iso=t.match(/\b(20\d\d-\d\d-\d\d)\b/);
+  const dm=t.match(/\b(\d{1,2})[\/.-](\d{1,2})(?:[\/.-](\d{4}))?\b/);
+  const weekday=weeks.findIndex(r=>r.test(t));
+  const offset=t.match(/(?:after|in)\s+(\d{1,3})\s+days?/i);
+  if (iso) date=iso[1];
+  else if (dm) date=[dm[3]||base.slice(0,4),dm[2].padStart(2,'0'),dm[1].padStart(2,'0')].join('-');
+  else if (offset) date=plus(base,Number(offset[1]));
+  else if (/next week|next month|yesterday|last week|अगले हफ़्ते|அடுத்த வாரம்/i.test(t)) date='invalid';
+  else if (weekday>=0) date=plus(base,(weekday-new Date(base).getUTCDay()+7)%7);
+  else if (/day after (?:tomorrow|tmrw)|\bparso+n?\b|परसों?|நாளை\s*மறுநாள்|மறுநாள்/i.test(t)) date=plus(base,2);
+  else if (/\b(tomorrow|tom+or+ow|tmrw|tmr|tomoro|kal)\b|कल|நாளை/i.test(t)) date=plus(base,1);
+  else if (/\b(today|tonight|aaj)\b|आज|இன்று/i.test(t)) date=base;
+  return {date,slot,ambiguous:slots.length>1 || /\b(?:today or tomorrow|tomorrow or|either|ya phir)\b/i.test(t)};
+}
+
+export function parseAddress(raw,asking) {
+  const result={};
+  let body=raw.replace(/\s+/g,' ').trim();
+  const pin=body.match(/(?:\bpin(?:\s*code)?|पिन(?:कोड)?|பின்கோடு|அஞ்சல் குறியீடு)\s*(?:is|hai)?\s*[:#-]?\s*(\d{3,8})\b/i)
+      ||body.match(/\b(\d{5,7})\b/);
+  if (pin) {
+    result.pincode=pin[1];
+    body=body.replace(pin[0],'').replace(/[,\s.।-]+$/,'');
+  }
+  const marker=body.match(/(?:^|[,\s])(?:near(?:by)?|opposite|beside|next to|land\s?mark|पास में|அடையாளம்)\s*(?:is |[:=-]\s*)?(.+)$/i)
+    ||body.match(/(?:^|,)\s*([^,]+?)\s+(?:ke pa+s|के पास|அருகில்)/i);
+  if (marker) {
+    result.landmark=marker[1].trim().replace(/[.,।]+$/,'').trim();
+    body=body.slice(0,marker.index);
+  }
+  body=body.replace(/^.*(?:[।.]\s+|full address[: ]+|address (?:is|hai)[: ]+|it is |new address[: ]+|address:\s*)(?=[A-Za-z0-9#\u0900-\u097f\u0b80-\u0bff])/i,'')
+    .replace(/^[\s,:-]+|[,\s.।-]+$/g,'').trim();
+  const start=body.search(/\b(?:house|plot|flat|apartment|apt|villa|door|shop|h\.?no)\s*(?:no\.?|number|#)?\s*[:#-]?\s*[a-z-]*\d/i);
+  if (start>0) body=body.slice(start);
+  if (body && /\d/.test(body) && !/\d{8}/.test(body)) result.line1=body;
+  else if (asking==='landmark' && !pin && !marker && body.length>1) result.landmark=body;
+  return result;
+}

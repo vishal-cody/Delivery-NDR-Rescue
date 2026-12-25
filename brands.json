@@ -1,0 +1,14 @@
+{
+  "default": {
+    "tone": "warm",
+    "languages": ["en", "hi", "ta", "hinglish"],
+    "actions": ["reattempt", "address_update", "rto", "prepaid"]
+  },
+  "Wakefit": { "tone": "concise" },
+  "boAt": { "tone": "warm" },
+  "Trial • Essentials": {
+    "tone": "concise",
+    "languages": ["en", "hi"],
+    "actions": ["reattempt", "rto"]
+  }
+}

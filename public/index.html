@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Relay · Delivery desk</title>
+<link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header><div class="wrap bar">
+  <a href="#inbox" class="logo"><img src="/mark.svg" width="34" height="34" alt="">Relay</a>
+  <nav><a href="#inbox" data-view="inbox"><span data-icon="inbox"></span>Inbox</a><a href="#insights" data-view="insights"><span data-icon="chart"></span>Insights</a><a href="#policies" data-view="policies"><span data-icon="shield"></span>Policies</a></nav>
+  <div class="right"><span id="sync"></span><button class="avatar" id="account" title="Desk profile">OP</button></div>
+</div></header>
+<main class="wrap">
+  <div class="pagehead"><div><h1 id="title">Delivery desk</h1><p id="sub">Manage failed deliveries and follow every recovery.</p></div>
+    <button class="primary" id="create" hidden><span data-icon="plus"></span>New simulation</button>
+  </div>
+  <section id="stats" class="stats"></section>
+  <div id="desk" class="workspace">
+    <aside class="queue pane">
+      <div class="queuehead">
+        <div class="between"><h2>Conversations <small id="count"></small></h2><button id="filter" class="iconbtn" aria-label="Filter conversations" title="Filters"><span data-icon="filter"></span></button></div>
+        <div class="search"><span data-icon="search"></span><input type="search" id="query" placeholder="Search AWB, brand or city" aria-label="Search AWB, brand or city"></div>
+        <div class="tabs" id="tabs"></div>
+      </div>
+      <div id="list" class="list"></div>
+    </aside>
+    <section class="thread pane"><div id="threadhead"></div><div id="feed"></div><div id="composer"></div></section>
+    <aside class="details pane" id="details"></aside>
+  </div>
+  <section id="extra" hidden></section>
+</main>
+<dialog id="modal"><form id="form"></form></dialog>
+<div role="status" id="toast" hidden></div>
+<script type="module" src="/app.js"></script>
+</body></html>

@@ -1,0 +1,11 @@
+.env*
+!.env.example
+data/
+*.sqlite*
+*.db*
+*.jsonl
+*.log
+node_modules/
+.sandbox*
+*.key
+*.pem

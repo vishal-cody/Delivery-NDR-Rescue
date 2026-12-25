@@ -1,0 +1,357 @@
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { Failure, matches, Simulator, Transport } from './tms.js';
+import { say, languages } from './words.js';
+import * as n from './understand.js';
+
+export const brands=JSON.parse(readFileSync(new URL('../brands.json',import.meta.url)));
+export const rules=brand=>({...brands.default,...brands[brand]});
+export const reasons=['CUSTOMER_NOT_REACHABLE','ADDRESS_ISSUE','CUSTOMER_REFUSED','COD_NOT_READY','FUTURE_DELIVERY_REQUESTED'];
+const minutes=60000;
+const closed=new Set(['resolved','closed','stopped']);
+const addressKeys=['line1','landmark','pincode'];
+const languageCode={hing:'hinglish',hi:'hi',en:'en',hinglish:'hinglish',ta:'ta'};
+function opening(c) {
+  const policy=rules(c.brand);
+  let key=c.reason;
+  if (key==='COD_NOT_READY' && !policy.actions.includes('prepaid')) key='when';
+  if (key==='ADDRESS_ISSUE' && !policy.actions.includes('address_update')) key='when';
+  return [policy.tone==='warm'?say(c,'hello'):'',say(c,'intro'),say(c,key),
+    ['CUSTOMER_NOT_REACHABLE','FUTURE_DELIVERY_REQUESTED','when'].includes(key)?say(c,'slots'):'',
+    c.unknown?'English · हिन्दी · Hinglish · தமிழ்':''].filter(Boolean).join(' ');
+}
+
+export class Desk {
+  constructor(store,{now=Date.now,makeClient=key=>new Transport(key),reminder=60,escalate=60}={}) {
+    Object.assign(this,{store,now,makeClient,reminder,escalate});
+    this.cases=new Map();
+    this.clients=new Map([['demo',new Simulator(store)]]);
+    this.index=new Map();
+    this.queue=new Map();
+    for (const c of store.all()) this.indexCase(c);
+  }
+  scope(key) { return key?this.store.ref('tenant:'+key):'demo'; }
+  client(tenant) {
+    if (!this.clients.has(tenant)) this.clients.set(tenant,this.makeClient(this.store.get('key:'+tenant)));
+    return this.clients.get(tenant);
+  }
+  connect(key) {
+    const tenant=this.scope(key);
+    if (!this.clients.has(tenant)) this.store.put('key:'+tenant,key);
+    return tenant;
+  }
+  indexCase(c) {
+    this.index.set(c.tenant+':'+c.ndr,c.id);
+    this.cases.set(c.id,c);
+  }
+  get(id) {
+    const c=this.cases.get(id);
+    if (!c) throw new Failure(404);
+    return c;
+  }
+  persist(c) {this.store.put('case:'+c.id,c);}
+  log(c,label) {c.updated=this.now(); c.events.push({at:c.updated,label});}
+  stopped(c) { return !!this.store.get('block:'+c.contact); }
+  send(c,text,sender='agent') {
+    if (this.stopped(c)) return;
+    c.messages.push({at:this.now(),sender,text});
+    this.log(c,sender==='agent'?'Agent replied':'Desk replied');
+  }
+  // Serialize all shipments sharing a contact so STOP also wins over waiting sends.
+  async serial(id,task) {
+    const c=this.get(id);
+    const next=(this.queue.get(c.contact)||Promise.resolve()).catch(()=>{}).then(async()=>{
+      const before=c.messages.length;
+      try {
+        await task(c);
+        return c.messages.slice(before).filter(m=>m.sender!=='customer').map(({text})=>({text}));
+      } finally {this.persist(c);}
+    });
+    this.queue.set(c.contact,next);
+    try {return await next;}
+    finally {if (this.queue.get(c.contact)===next) this.queue.delete(c.contact);}
+  }
+  async start(awb,key) {
+    const tenant=this.connect(key);
+    const row=await this.client(tenant).lookup(awb);
+    return this.ingest(row,tenant);
+  }
+  ingest(row,tenant='demo') {
+    if (!row.ndr_id || !row.awb || !reasons.includes(row.reason_code)) throw new Failure(422);
+    const existing=this.index.get(tenant+':'+row.ndr_id);
+    if (existing) return this.get(existing);
+    const contact=this.store.ref(tenant+':'+(row.customer?.phone?.replace(/\D/g,'').slice(-10)||row.awb));
+    const pref=languageCode[row.customer?.preferred_language];
+    const policy=rules(row.brand);
+    const lang=pref && policy.languages.includes(pref)?pref:policy.languages[0];
+    const at=this.now();
+    const c={
+      id:randomUUID(),ticket:randomUUID(),tenant,contact,awb:row.awb,ndr:row.ndr_id,
+      brand:row.brand,reason:row.reason_code,lang,unknown:!pref,city:row.address?.city||'',
+      amount:row.cod_amount,mode:row.payment_mode,attempt:row.attempt_no||1,
+      state:'waiting',messages:[],events:[],draft:{},operations:[],created:at,updated:at,
+      failed:Date.parse(row.attempted_at)||at
+    };
+    c.events.push({at:c.failed,label:'Delivery attempt failed'});
+    this.log(c,'NDR received');
+    if (row.opted_out || this.stopped(c)) {
+      this.store.put('block:'+contact,true);
+      c.state='stopped'; this.log(c,'Suppressed by opt-out');
+    } else {
+      this.send(c,opening(c));
+      c.events.at(-1).label='First message sent';
+    }
+    this.indexCase(c);
+    this.persist(c);
+    return c;
+  }
+  handoff(c,label,reply='handoff') {
+    c.state='review'; c.owner=null; c.proposal=null;
+    this.log(c,label);
+    if (reply) this.send(c,say(c,reply));
+  }
+  summary(c,{action,payload:p}) {
+    return {date:p.date,slot:action==='reattempt'?say(c,p.slot):'',address:[p.line1,p.landmark,p.city,p.pincode].join(', ')};
+  }
+  propose(c,action,payload) {
+    if (!rules(c.brand).actions.includes(action) || (action==='prepaid' && c.mode!=='COD')) {
+      return this.handoff(c,'Action requires desk review');
+    }
+    c.state='confirm';
+    c.proposal={action,payload};
+    c.asking=null;
+    this.log(c,'Confirmation requested · '+action);
+    this.send(c,say(c,action,this.summary(c,c.proposal))+' '+say(c,'confirm'));
+  }
+  async address(c,raw) {
+    const got=n.parseAddress(raw,c.asking);
+    if (c.draft.line1 && c.asking==='street' && !got.line1 && !got.pincode && !got.landmark)
+      got.line1=c.draft.line1+', '+raw;
+    const draft={...c.draft,...got};
+    c.draft=draft;
+    if (got.pincode) {
+      draft.checked=false;
+      try {
+        draft.checked=/^[1-9]\d{5}$/.test(draft.pincode) &&
+          await this.client(c.tenant).check(draft.pincode);
+      } catch {return this.handoff(c,'PIN service unavailable','uncertain');}
+      this.log(c,draft.checked?'PIN serviceable':'PIN rejected');
+      if (!draft.checked) {
+        delete draft.pincode; c.asking='pincode';
+        return this.send(c,say(c,'badpin'));
+      }
+    }
+    const missing=addressKeys.find(k=>!draft[k]);
+    if (missing) {
+      c.asking=missing;
+      return this.send(c,say(c,missing));
+    }
+    const street=draft.line1.replace(/^(?:flat|house|plot|shop|door|apt|h\.?no|villa|मकान|வீட்டு எண்)?\s*(?:no\.?|#|number)?\s*[a-z-]*\d+[\w/-]*/i,'');
+    if (!/\p{L}/u.test(street)) {
+      c.asking='street'; return this.send(c,say(c,'line1'));
+    }
+    if (!draft.checked || !c.city || draft.line1.length>190 || draft.landmark.length>120)
+      return this.handoff(c,'Address needs manual verification');
+    const {line1,landmark,pincode}=draft;
+    this.propose(c,'address_update',{line1,landmark,city:c.city,pincode});
+  }
+  async receive(id,raw) {
+    return this.serial(id,async c=>{
+      if (this.stopped(c)) return;
+      const t=n.normalize(raw);
+      c.messages.push({at:this.now(),sender:'customer',text:raw});
+      c.replied=true;
+      this.log(c,'Customer replied');
+      const lang=n.language(t,c.lang);
+      if (languages.includes(lang) && rules(c.brand).languages.includes(lang)) c.lang=lang;
+      if (n.optout.test(t)) {
+        this.send(c,say(c,'stop'));
+        this.store.put('block:'+c.contact,true);
+        for (const other of this.cases.values()) if (other.contact===c.contact) {
+          other.state='stopped'; other.proposal=null; other.owner=null;
+          this.log(other,'Opt-out · all messages suppressed'); this.persist(other);
+        }
+        return this.commit(c,{action:'opt_out',payload:{}});
+      }
+      if (c.state==='human' || c.state==='review') return;
+      if (closed.has(c.state)) {
+        if (c.state==='resolved' && !n.affirmative(t) && /wrong|mistake|change|गलत|தவறு|galat|cancel/i.test(t))
+          this.handoff(c,'Customer disputed a verified action');
+        return;
+      }
+      if (!rules(c.brand).languages.includes(lang)) return this.handoff(c,'Language requires specialist');
+      if (n.abusive.test(t)) {
+        c.state='closed'; c.proposal=null; c.outcome='close_politely';
+        this.send(c,say(c,'abuse')); this.log(c,'Closed after abuse'); return;
+      }
+      if (n.help.test(t)) return this.handoff(c,'Requested a person');
+      const pending=c.proposal;
+      if (pending && n.affirmative(t)) {
+        this.log(c,'Customer confirmed · '+pending.action);
+        return this.commit(c,pending);
+      }
+      c.proposal=null;
+      c.state='active';
+      c.outcome=null;
+      if (n.money.test(t)) {
+        c.outcome='no_promise'; c.draft={}; c.asking=null;
+        this.log(c,'Commercial request declined');
+        return this.send(c,say(c,'policy'));
+      }
+      if (pending && n.negative.test(t) || n.negated.test(t)) {
+        c.draft={}; c.asking=null;
+        return this.send(c,say(c,'redirect'));
+      }
+      if (/^(?:english|hindi|tamil|hinglish|हिंदी|हिन्दी|தமிழ்)$/i.test(t)) return this.send(c,opening(c));
+      const {date,slot,ambiguous}=n.schedule(t,this.now());
+      if (n.offTopic.test(t) || ambiguous) return this.redirect(c);
+      const intent=n.predict(t);
+      if (intent==='handoff') return this.handoff(c,'Requested support');
+      const cancel=n.refuse.test(t) || (c.reason==='CUSTOMER_REFUSED' && n.negative.test(t));
+      const online=n.pay.test(t);
+      const address=n.addressCue.test(t);
+      if ((cancel && (online||date||slot)) || (online && (address||date||slot))) return this.redirect(c);
+      if (cancel || (intent==='rto' && !date && !slot)) {
+        c.draft={}; return this.propose(c,'rto',{reason:'customer_refused'});
+      }
+      if (online || (intent==='prepaid' && !date && !slot)) {
+        c.draft={}; return this.propose(c,'prepaid',{mode:'prepaid'});
+      }
+      if (address || intent==='address_update' || (!date && !slot &&
+          (c.asking || pending?.action==='address_update' || c.reason==='ADDRESS_ISSUE' && /\d/.test(t)))) {
+        if (c.draft.date || c.draft.slot) c.draft={};
+        return this.address(c,t);
+      }
+      if (date || slot || intent==='reattempt' || n.affirmative(t) ||
+          /\b(deliver|reschedule|chahiye|retry)\b|चाहिए|வேண்டும்/i.test(t)) {
+        c.asking=null;
+        const draft={date:date||c.draft.date, slot:slot||c.draft.slot};
+        c.draft=draft;
+        if (draft.date && !n.dates(this.now()).includes(draft.date)) return this.invalidDate(c);
+        if (!draft.date || !draft.slot) {
+          const key=draft.date?'slots':draft.slot?'day':'when';
+          return this.send(c,say(c,key)+(key==='when'?' '+say(c,'slots'):''));
+        }
+        return this.propose(c,'reattempt',{...draft,note:'Customer confirmed in Dellivery chat'});
+      }
+      this.redirect(c);
+    });
+  }
+  redirect(c) {
+    c.outcome='redirect';
+    c.misses=(c.misses||0)+1;
+    if (c.misses>=3) return this.handoff(c,'Clarification limit reached');
+    this.send(c,say(c,'redirect'));
+  }
+  invalidDate(c) {
+    c.proposal=null; c.state='active'; delete c.draft.date;
+    this.log(c,'Date outside delivery calendar');
+    this.send(c,say(c,'invalid',{dates:n.dates(this.now()).join(', ')}));
+  }
+  async commit(c,{action,payload}) {
+    if (action!=='opt_out') {
+      if (!rules(c.brand).actions.includes(action) || this.stopped(c) || c.operations.some(o=>o.action!=='opt_out'))
+        return this.handoff(c,'Blocked a conflicting operation');
+      if (action==='reattempt' && !n.dates(this.now()).includes(payload.date)) return this.invalidDate(c);
+    }
+    // Write-ahead journal. A restart can replay this exact intent, including its key.
+    const key=this.store.ref(JSON.stringify([c.tenant,c.ndr,action,payload]));
+    const op={key,action,payload,phase:'prepared',created:this.now()};
+    c.operations.push(op);
+    c.proposal=null;
+    if (action!=='opt_out') c.state='syncing';
+    this.log(c,'Write prepared · '+action+' · '+key.slice(0,8));
+    this.persist(c);
+    return this.execute(c,op);
+  }
+  async execute(c,op,recovering=false) {
+    const tms=this.client(c.tenant);
+    const trace=label=>this.log(c,label);
+    const opt=op.action==='opt_out';
+    let snapshot,rejected=false;
+    try {
+      if (recovering) snapshot=await tms.read(c.awb,trace);
+      if (!snapshot || !matches(op,snapshot)) {
+        if (!opt && (this.stopped(c) || (op.action==='reattempt' && !n.dates(this.now()).includes(op.payload.date))))
+          throw new Failure(409);
+        try {
+          await tms.write(c.awb,op,trace);
+          trace('TMS acknowledged write');
+        } catch (err) {
+          rejected=err.status>=400 && err.status<500;
+          trace(rejected?'TMS rejected write':'Write response unavailable');
+        }
+        snapshot=await tms.read(c.awb,trace);
+      }
+    } catch { trace('Verification unavailable'); snapshot=null; }
+    const verified=!!snapshot && snapshot.awb===c.awb && matches(op,snapshot);
+    op.phase=verified?'verified':rejected?'rejected':'unverified';
+    op.checked=this.now();
+    op.receipt=snapshot?.timeline?.at(-1)?.event;
+    if (verified) trace('Verified in TMS · '+op.action);
+    if (opt) {
+      c.state='stopped'; c.outcome='opt_out';
+      if (!verified) trace('Opt-out sync requires review · local block active');
+      return;
+    }
+    if (!verified) return this.handoff(c,'Write needs reconciliation','uncertain');
+    c.outcome=op.action;
+    c.resolved=this.now();
+    c.state=this.stopped(c)?'stopped':'resolved';
+    this.send(c,say(c,'done_'+op.action,this.summary(c,op)));
+  }
+  async reconcile(id) {
+    return this.serial(id,async c=>{
+      const op=c.operations.findLast(o=>o.phase==='unverified' || o.phase==='prepared');
+      if (!op) throw new Failure(409);
+      this.log(c,'Desk requested reconciliation');
+      if (op.action!=='opt_out') c.state='syncing';
+      await this.execute(c,op,true);
+    });
+  }
+  async tick() {
+    const due=this.now();
+    for (const c of this.cases.values()) {
+      if (c.operations.some(op=>op.phase==='prepared') && !this.queue.has(c.contact)) {
+        await this.reconcile(c.id);
+      }
+      if (c.state!=='waiting' || c.replied) continue;
+      if (due-(c.reminded||c.created)<(c.reminded?this.escalate:this.reminder)*minutes) continue;
+      await this.serial(c.id,async row=>{
+        if (row.state!=='waiting' || row.replied || this.stopped(row)) return;
+        if (!row.reminded && due-row.created>=this.reminder*minutes) {
+          row.reminded=due; this.send(row,say(row,'reminder'));
+          this.log(row,'Single reminder sent');
+        } else if (row.reminded && due-row.reminded>=this.escalate*minutes) {
+          row.outcome='no_reply'; this.handoff(row,'No response after reminder',null);
+        }
+      });
+    }
+  }
+  async ops(id,command,owner,text) {
+    if (command==='reconcile') return this.reconcile(id);
+    return this.serial(id,c=>{
+      if (this.stopped(c) || c.state==='syncing') throw new Failure(409);
+      if (command==='take' && (!c.owner || c.owner===owner)) {
+        c.owner=owner; c.state='human'; c.proposal=null; c.draft={}; c.asking=null;
+        this.log(c,'Human takeover · automation paused'); return;
+      }
+      if (c.owner!==owner || c.state!=='human') throw new Failure(409);
+      if (command==='send' && text) {
+        if (n.money.test(text) || n.abusive.test(text) || /https?:|www\.|\d{9}/i.test(text)) throw new Failure(422);
+        return this.send(c,text,'ops');
+      }
+      if (command==='resume') {
+        c.owner=null; c.state=c.resolved?'resolved':c.operations.length?'review':c.replied?'active':'waiting';
+        this.log(c,'Desk released case');
+        if (c.state==='active') this.send(c,say(c,'redirect'));
+        return;
+      }
+      if (command==='close') {
+        c.owner=null; c.state=c.resolved?'resolved':'closed';
+        this.log(c,'Desk closed case'); return;
+      }
+      throw new Failure(400);
+    });
+  }
+}
