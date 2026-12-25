@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { Failure, matches, Simulator, Transport } from './tms.js';
 import { say, languages } from './words.js';
 import * as n from './understand.js';
+import { Interpreter } from './interpret.js';
 
 export const brands=JSON.parse(readFileSync(new URL('../brands.json',import.meta.url)));
 export const rules=brand=>({...brands.default,...brands[brand]});
@@ -22,8 +23,8 @@ function opening(c) {
 }
 
 export class Desk {
-  constructor(store,{now=Date.now,makeClient=key=>new Transport(key),reminder=60,escalate=60}={}) {
-    Object.assign(this,{store,now,makeClient,reminder,escalate});
+  constructor(store,{now=Date.now,makeClient=key=>new Transport(key),reminder=60,escalate=60,ai=new Interpreter()}={}) {
+    Object.assign(this,{store,now,makeClient,reminder,escalate,ai});
     this.cases=new Map();
     this.clients=new Map([['demo',new Simulator(store)]]);
     this.index=new Map();
@@ -65,16 +66,25 @@ export class Desk {
       try {
         await task(c);
         return c.messages.slice(before).filter(m=>m.sender!=='customer').map(({text})=>({text}));
-      } finally {this.persist(c);}
+      } finally {this.persist(c);await this.store.flush();}
     });
     this.queue.set(c.contact,next);
     try {return await next;}
     finally {if (this.queue.get(c.contact)===next) this.queue.delete(c.contact);}
   }
   async start(awb,key) {
-    const tenant=this.connect(key);
-    const row=await this.client(tenant).lookup(awb);
-    return this.ingest(row,tenant);
+    const tenant=this.scope(key);
+    const transport=this.clients.get(tenant)||this.makeClient(key);
+    const row=await transport.lookup(awb);
+    if (!this.clients.has(tenant)) {
+      this.store.put('key:'+tenant,key);
+      this.clients.set(tenant,transport);
+    }
+    const c=this.ingest(row,tenant);
+    c.evalOpened=true;
+    this.persist(c);
+    await this.store.flush();
+    return c;
   }
   ingest(row,tenant='demo') {
     if (!row.ndr_id || !row.awb || !reasons.includes(row.reason_code)) throw new Failure(422);
@@ -202,7 +212,7 @@ export class Desk {
         this.log(c,'Commercial request declined');
         return this.send(c,say(c,'policy'));
       }
-      const {date,slot,ambiguous,correction,clock}=n.schedule(t,this.now());
+      let {date,slot,ambiguous,correction,clock}=n.schedule(t,this.now());
       const cash=n.cash.test(t);
       if (cash && !date && !slot && c.mode==='COD') {
         c.draft={};c.asking=null;
@@ -215,11 +225,28 @@ export class Desk {
       }
       if (/^(?:english|hindi|tamil|hinglish|हिंदी|हिन्दी|தமிழ்)$/i.test(t)) return this.send(c,opening(c));
       if (n.offTopic.test(t) || ambiguous) return this.redirect(c);
-      const intent=n.predict(t);
-      if (intent==='handoff') return this.handoff(c,'Requested support');
+      let intent=n.predict(t);
       const cancel=(!correction && !cash && n.refuse.test(t)) || (c.reason==='CUSTOMER_REFUSED' && n.negative.test(t));
       const online=!cash && n.pay.test(t);
       const address=n.addressCue.test(t);
+      if (intent==='redirect' && !pending && !address && !c.asking && !cancel && !online &&
+          !cash && !date && !slot && !n.affirmative(t) && !n.negative.test(t)) {
+        const guess=await this.ai.classify(t,c.lang);
+        if (guess.state!=='skipped') {
+          this.log(c,'Intent model · '+guess.state);
+          if (guess.state!=='limited') c.modelCalls=(c.modelCalls||0)+1;
+        }
+        if (guess.state==='suggested') {
+          intent=guess.topic;
+          if (intent==='reattempt') slot=guess.slot;
+          if (intent==='cash') return this.send(c,say(c,c.mode==='COD'?'keepCash':'redirect')+' '+say(c,'when'));
+          if (intent==='no_promise') {
+            c.outcome='no_promise';c.draft={};
+            return this.send(c,say(c,'policy'));
+          }
+        }
+      }
+      if (intent==='handoff') return this.handoff(c,'Requested support');
       if ((cancel && (online||date||slot)) || (online && (address||date||slot))) return this.redirect(c);
       if (cancel || (intent==='rto' && !date && !slot)) {
         c.draft={}; return this.propose(c,'rto',{reason:'customer_refused'});
@@ -273,6 +300,7 @@ export class Desk {
     if (action!=='opt_out') c.state='syncing';
     this.log(c,'Write prepared · '+action+' · '+key.slice(0,8));
     this.persist(c);
+    await this.store.flush();
     return this.execute(c,op);
   }
   async execute(c,op,recovering=false) {
@@ -315,6 +343,7 @@ export class Desk {
     return this.serial(id,async c=>{
       const op=c.operations.findLast(o=>o.phase==='unverified' || o.phase==='prepared');
       if (!op) throw new Failure(409);
+      await this.store.flush();
       this.log(c,'Desk requested reconciliation');
       if (op.action!=='opt_out') c.state='syncing';
       await this.execute(c,op,true);

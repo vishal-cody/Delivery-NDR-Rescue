@@ -3,11 +3,20 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.13" },
+  "engines": {
+    "node": ">=22.13"
+  },
   "scripts": {
     "start": "node src/server.js",
     "test": "node --test test/*.test.js",
     "eval": "node scripts/replay.js",
     "smoke": "node scripts/sandbox.js"
+  },
+  "dependencies": {
+    "pg": "8.23.1",
+    "twilio": "6.4.1"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.4"
   }
 }

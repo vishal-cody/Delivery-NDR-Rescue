@@ -1,0 +1,45 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {randomBytes} from 'node:crypto';
+import {PGlite} from '@electric-sql/pglite';
+import {attachDatabase} from '../src/postgres.js';
+import {Desk} from '../src/agent.js';
+import {sample} from '../src/demo.js';
+
+test('Postgres restores confirmed actions and opt-outs and fences an old writer',async t=>{
+  const db=new PGlite();
+  t.after(()=>db.close());
+  const key=randomBytes(32);
+  const vault=await attachDatabase(db,key);
+  const desk=new Desk(vault);
+  const c=desk.ingest(sample(0,'COD_NOT_READY','en',Date.now()));
+  const other=desk.ingest(sample(1,'ADDRESS_ISSUE','hi',Date.now()));
+  await Promise.all([desk.receive(c.id,'UPI payment link'),desk.receive(other.id,'STOP')]);
+  const before=await db.query('SELECT body FROM relay_vault');
+  for (const row of before.rows) assert.ok(!Buffer.from(row.body).toString().includes('UPI payment link'));
+  const stage=await attachDatabase(db,key);
+  const next=new Desk(stage);
+  assert.equal(next.get(c.id).proposal.action,'prepaid');
+  assert.equal(next.stopped(next.get(other.id)),true);
+  assert.deepEqual(await next.receive(other.id,'hello'),[]);
+  await assert.rejects(()=>attachDatabase(db,randomBytes(32)),/DATA_KEY/);
+  const transport=next.client('demo');
+  const original=transport.write.bind(transport);
+  let writes=0;
+  transport.write=async (...args)=>{
+    writes++;
+    const {rows}=await db.query('SELECT body FROM relay_vault WHERE id=$1',['case:'+c.id]);
+    const old=stage.read.get('case:'+c.id).value;
+    assert.equal(Buffer.compare(old,rows[0].body),0);
+    assert.equal(stage.get('case:'+c.id).operations[0].phase,'prepared');
+    return original(...args);
+  };
+  await next.receive(c.id,'yes');
+  assert.equal(writes,1);
+  await assert.rejects(()=>desk.receive(c.id,'yes'),e=>e.status===503);
+  assert.equal((await desk.client('demo').read(c.awb)).timeline.length,0);
+  const last=new Desk(await attachDatabase(db,key));
+  assert.equal(last.get(c.id).outcome,'prepaid');
+  assert.equal((await last.client('demo').read(c.awb)).timeline.length,1);
+  for (const item of [vault,stage,last.store]) item.db.close();
+});

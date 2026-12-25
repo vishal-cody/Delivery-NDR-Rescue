@@ -2,12 +2,14 @@ import http from 'node:http';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { timingSafeEqual } from 'node:crypto';
-import { openStore } from './store.js';
+import { openVault } from './postgres.js';
+import { dataKey } from './store.js';
 import { Desk,brands,reasons } from './agent.js';
 import { Failure } from './tms.js';
 import { sample,seed } from './demo.js';
 import { languages } from './words.js';
 import { dates } from './understand.js';
+import { configuredInterpreter } from './interpret.js';
 
 const types={html:'text/html',js:'text/javascript',css:'text/css',svg:'image/svg+xml'};
 const assets=new Set(['index.html','app.js','style.css','chat.html','chat.js','mark.svg']);
@@ -87,7 +89,8 @@ export function api(desk,{token='',key='',evalOn=false,health={}}={}) {
       const post=req.method==='POST';
       if (!post && assets.has(file))
         return send(res,200,readFileSync(new URL('../public/'+file,import.meta.url)),types[file.split('.').pop()]);
-      if (path==='/healthz') return send(res,200,{ok:true});
+      if (path==='/healthz') return send(res,desk.store.available?200:503,{ok:desk.store.available});
+      if (!desk.store.available) throw new Failure(503);
       const b=await body(req);
       if (path.startsWith('/api/eval/')) {
         if (!evalOn || !post) throw new Failure(404);
@@ -98,7 +101,7 @@ export function api(desk,{token='',key='',evalOn=false,health={}}={}) {
           return send(res,200,{conversation_id:c.id,messages:desk.stopped(c)?[]:c.messages.slice(0,1).map(({text})=>({text}))});
         }
         const match=path.match(/^\/api\/eval\/conversations\/([a-f0-9-]+)\/messages$/);
-        if (!match || desk.get(match[1]).tenant==='demo') throw new Failure(404);
+        if (!match || !desk.get(match[1]).evalOpened) throw new Failure(404);
         const messages=await desk.receive(match[1],string(b.text));
         return send(res,200,{messages});
       }
@@ -124,6 +127,7 @@ export function api(desk,{token='',key='',evalOn=false,health={}}={}) {
           desk.store.put('drop:'+c.awb,true);
           desk.log(c,'Simulation · next write will lose its response'); desk.persist(c);
         }
+        await desk.store.flush();
         return send(res,200,{id:c.id});
       }
       const match=path.match(/^\/api\/cases\/([a-f0-9-]+)$/);
@@ -146,15 +150,18 @@ export function api(desk,{token='',key='',evalOn=false,health={}}={}) {
 export async function launch() {
   const key=process.env.TMS_API_KEY,token=process.env.OPS_TOKEN;
   const host=process.env.HOST||'127.0.0.1',port=Number(process.env.PORT||8787);
-  if ((host!=='127.0.0.1'||key) && (!token || token.length<16 || !process.env.DATA_KEY))
-    throw new Error('Set OPS_TOKEN (16+ characters) and DATA_KEY before serving outside demo mode.');
-  const desk=new Desk(openStore(),{reminder:Number(process.env.REMINDER_MINUTES||60),escalate:Number(process.env.HANDOFF_MINUTES||60)});
-  const health={status:key?'Starting':'Local simulator'};
+  if ((host!=='127.0.0.1'||key) && (!token || token.length<16 || !dataKey()))
+    throw new Error('Set OPS_TOKEN (16+ characters) and DATA_KEY or STORAGE_SECRET before serving outside demo mode.');
+  const desk=new Desk(await openVault(),{reminder:Number(process.env.REMINDER_MINUTES||60),escalate:Number(process.env.HANDOFF_MINUTES||60)});
+  const health={status:key?'Starting':'Local simulator',storage:desk.store.backend};
   if (!key) await seed(desk);
+  await desk.store.flush();
+  desk.ai=configuredInterpreter();
+  health.provider=desk.ai.provider;
   const server=api(desk,{token,key,evalOn:process.env.ENABLE_EVAL==='true',health});
   server.listen(port,host,()=>console.log('Relay listening on port '+port));
   async function timers() {
-    try {await desk.tick();} catch {console.warn('Timer pass failed');}
+    try {await desk.store.flush();await desk.tick();} catch {console.warn('Timer pass failed');}
     setTimeout(timers,15000);
   }
   timers();
@@ -165,6 +172,7 @@ export async function launch() {
         health.status='Syncing';
         for await (const page of desk.client(tenant).pages()) {
           for (const row of page) desk.ingest(row,tenant);
+          await desk.store.flush();
           health.last=Date.now();
         }
         health.status='Connected';

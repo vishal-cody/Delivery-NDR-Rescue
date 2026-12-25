@@ -1,12 +1,13 @@
 # Relay · Dellivery delivery desk
 
-A multilingual NDR agent with a browser-based customer channel, an operator inbox and verified TMS writes. Designed for one five-day pilot. Requires **Node.js 22.13+** with built-in SQLite. No package installation or hosted AI account is needed.
+A multilingual NDR agent with a browser-based customer channel, an operator inbox and verified TMS writes. Designed for one five-day pilot. Requires **Node.js 22.13+** with built-in SQLite. Optional PostgreSQL, Gemini and Ollama support. See [hosted setup](docs/hosting.md).
 
 **Start here** · [Discovery](docs/discovery.md) · [Verification](docs/verification.md) · [Sandbox contract](https://d2fx6o52qv8n2b.cloudfront.net/)
 
 ## Run the desk
 
 ```powershell
+npm.cmd ci --ignore-scripts
 npm.cmd start
 ```
 
@@ -24,7 +25,7 @@ npm.cmd test
 npm.cmd run eval -- ../sample_conversations.jsonl
 ```
 
-Use `npm` on Linux or macOS. The automated tests have no external dependencies. The sample harness needs the supplied v1.1 file. Never commit the customer pack. Run the sandbox check on a **fresh disposable tenant** only. It changes five shipments.
+Use `npm` on Linux or macOS. Run `npm ci --ignore-scripts` first. The automated tests include embedded PostgreSQL and require no live credentials. The sample harness needs the supplied v1.1 file. Never commit the customer pack. Run the sandbox check on a **fresh disposable tenant** only. It changes five shipments.
 
 ```powershell
 $tenant = Invoke-RestMethod -Method Post -Uri 'https://d2fx6o52qv8n2b.cloudfront.net/v1/sandbox/tenants' -ContentType 'application/json' -Body '{"name":"relay-disposable"}'

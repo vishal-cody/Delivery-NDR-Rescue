@@ -1,12 +1,20 @@
 import { DatabaseSync } from 'node:sqlite';
-import { randomBytes, createCipheriv, createDecipheriv, createHmac } from 'node:crypto';
+import { randomBytes, createCipheriv, createDecipheriv, createHmac, createHash } from 'node:crypto';
 import { mkdirSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 
+export function dataKey(env=process.env) {
+  if (env.DATA_KEY) {
+    if (!/^[a-f0-9]{64}$/i.test(env.DATA_KEY)) throw new Error('DATA_KEY must be 32 bytes in hex');
+    return Buffer.from(env.DATA_KEY,'hex');
+  }
+  if (env.STORAGE_SECRET?.length>=32)
+    return createHash('sha256').update('relay/v1:').update(env.STORAGE_SECRET).digest();
+}
 export function openStore() {
   const dir=process.env.DATA_DIR || 'data';
   mkdirSync(dir,{recursive:true});
   const path=dir+'/local.key';
-  let key=process.env.DATA_KEY;
+  let key=dataKey()?.toString('hex');
   if (!key) {
     if (!existsSync(path)) writeFileSync(path,randomBytes(32).toString('hex'),{mode:0o600,flag:'wx'});
     key=readFileSync(path,'utf8').trim();
@@ -18,6 +26,8 @@ export function openStore() {
 export class Store {
   constructor(path=':memory:',key=randomBytes(32)) {
     this.key=key;
+    this.backend='SQLite';
+    this.available=true;
     this.db=new DatabaseSync(path);
     this.db.exec('PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS vault (id TEXT PRIMARY KEY, value BLOB NOT NULL)');
     this.write=this.db.prepare('INSERT OR REPLACE INTO vault VALUES(?,?)');
@@ -43,4 +53,7 @@ export class Store {
   all() {
     return this.db.prepare("SELECT id FROM vault WHERE id LIKE 'case:%'").all().map(r=>this.get(r.id));
   }
+  // SQLite statements commit synchronously. The PostgreSQL adapter replaces
+  // this with a durable write barrier.
+  async flush() {}
 }
