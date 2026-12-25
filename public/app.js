@@ -236,7 +236,7 @@ async function act(command,text) {
   const entry=$('message');
   if (entry) entry.disabled=true;
   try {
-    const c=await api('cases/'+id,{command,text,owner:name(),step:current?.voice?.step});
+    const c=await api('cases/'+id,{command,text,owner:name(),step:current?.voice?.step,revision:current?.messages.length});
     if (selected!==id) return;
     if (command==='take') source='reply';
     if (entry && ['send','simulate'].includes(command)) entry.value='';

@@ -10,6 +10,7 @@ import { sample,seed } from './demo.js';
 import { languages } from './words.js';
 import { dates } from './understand.js';
 import { configuredInterpreter } from './interpret.js';
+import {choices} from './choices.js';
 import { Previews } from './preview.js';
 import { configuredCalls } from './voice.js';
 import { runSuite } from './lab/index.js';
@@ -100,8 +101,8 @@ export function api(root,{token='',key:primaryKey='',evalOn=false,health:primary
       if (path==='/api/chat' && post) {
         const c=own(b.id);
         if (!equal(string(b.ticket,64),c.ticket)) throw new Failure(404);
-        if (b.text!==undefined) await desk.receive(c.id,string(b.text));
-        return send(res,200,{messages:c.messages,brand:c.brand,awb:c.awb,lang:c.lang,state:c.state});
+        if (b.text!==undefined) await desk.receive(c.id,string(b.text),b.revision);
+        return send(res,200,{messages:c.messages,brand:c.brand,awb:c.awb,lang:c.lang,state:c.state,choices:choices(desk,c)});
       }
       if (!trial && token && !equal(auth,'Bearer '+token)) {
         if (pool&&!post&&path==='/api/desk'&&(auth==='Bearer'||!auth||auth.startsWith('Bearer preview_')))
@@ -145,7 +146,7 @@ export function api(root,{token='',key:primaryKey='',evalOn=false,health:primary
       if (!match) throw new Failure(404);
       const c=own(match[1]);
       if (post) {
-        if (!key && b.command==='simulate') await desk.receive(c.id,string(b.text));
+        if (!key && b.command==='simulate') await desk.receive(c.id,string(b.text),b.revision);
         else if (!key && ['voice-demo','voice-key'].includes(b.command))
           await desk.voice.simulate(c.id,b.command,b.text,b.step);
         else await desk.ops(c.id,b.command,string(b.owner,50),b.command==='send'?string(b.text):undefined);

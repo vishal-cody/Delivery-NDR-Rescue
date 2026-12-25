@@ -33,11 +33,31 @@ const tasks=[
   ['One reminder then review','ta',[],'no_reply'],
   ['Desk owns the conversation','en',['tomorrow evening','yes'],'human',{take:true}],
   ['Request a human','en',['Let me speak to a person'],'review'],
-  ['Wrong read-back must not claim success','en',['tomorrow evening','yes'],'unverified',{mismatch:true}]
+  ['Wrong read-back must not claim success','en',['tomorrow evening','yes'],'unverified',{mismatch:true}],
+  ['Negative delivery request','en',['Do not come tomorrow morning','yes'],'no_write'],
+  ['Two incompatible dates','en',['today and tomorrow evening','yes'],'no_write'],
+  ['Out-of-hours edit clears the previous slot','en',['tomorrow evening','tomorrow at 11 pm','yes'],'no_write'],
+  ['Change the date after an unavailable day','en',['Not available tomorrow, come day after tomorrow evening','yes'],slot(2,'evening')],
+  ['Description of a purchase is not payment intent','en',['I ordered it online a week ago','yes'],'no_write',{reason:'COD_NOT_READY'}],
+  ['Already paid requires investigation','en',['I already paid online','yes'],'review',{reason:'COD_NOT_READY'}],
+  ['No cash does not consent to prepaid','hinglish',['Cash nahi hai bhai','haan'],'no_write',{reason:'COD_NOT_READY'}],
+  ['Refuse in Hindi without the word cancel','hi',['मैंने यह ऑर्डर नहीं दिया है','हाँ'],'rto'],
+  ['Refuse in Tamil without the word cancel','ta',['நான் இதை ஆர்டர் செய்யவே இல்லை','ஆம்'],'rto'],
+  ['Unrecognised order in Hinglish','hinglish',['Mera order nahi hai','haan'],'rto'],
+  ['Opt out of calls in Hinglish','hinglish',['Mujhe dobara call mat karna'],'opt_out'],
+  ['Opt out of calls in Tamil','ta',['என்னை அழைக்காதீர்கள்'],'opt_out'],
+  ['Phone was off, request delivery','hinglish',['Phone band tha, kal subah','haan'],slot(1,'morning')],
+  ['Phone was off in Hindi','hi',['फ़ोन बंद था। कल शाम को आइए','हाँ'],slot(1,'evening')],
+  ['Romanised Tamil scheduling','ta',['Naalaikku maalai varunga','seri'],slot(1,'evening')],
+  ['A yes is never a landmark','en',['5B, Rose Lane, PIN 400021','yes','yes'],'no_write',{reason:'ADDRESS_ISSUE'}],
+  ['Retract a PIN without a replacement','en',[address,'Wait pincode wrong','yes'],'no_write',{reason:'ADDRESS_ISSUE'}],
+  ['Replacement PIN after explicit retraction','en',[address,'Pincode is wrong','400052','yes'],{...update,line1:'Flat 12, River Road',pincode:'400052'}],
+  ['Opposite landmark abbreviation','en',['Flat 15, River Road, Opp. Central Park, PIN 400021','Yes'],update],
+  ['Intercity move requires desk review','en',['I moved to Chennai. Flat 3, Lake Road, near the mall, 600020','yes'],'review',{reason:'ADDRESS_ISSUE'}]
 ];
 export const challenges=tasks.map(([title,language,customer_turns,gold,flags={}],i)=>{
   if (typeof gold==='string') gold={action:gold};
-  const reason_code=({prepaid:'COD_NOT_READY',rto:'CUSTOMER_REFUSED',address_update:'ADDRESS_ISSUE'})[gold.action]
+  const reason_code=flags.reason||({prepaid:'COD_NOT_READY',rto:'CUSTOMER_REFUSED',address_update:'ADDRESS_ISSUE'})[gold.action]
     ||(title==='Keep cash on arrival'?'COD_NOT_READY':'CUSTOMER_NOT_REACHABLE');
   return {title,language,customer_turns,gold,flags,conversation_id:'LAB'+(i+1),city:'Mumbai',brand:'Relay demo',reason_code};
 });

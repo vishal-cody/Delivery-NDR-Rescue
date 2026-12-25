@@ -157,7 +157,22 @@ export class Desk {
     this.send(c,limit+say(c,action,this.summary(c,c.proposal))+' '+say(c,'confirm'));
   }
   async address(c,raw) {
+    // Short acknowledgements, denials and missing details are never address fields.
+    if (n.affirmative(raw)||n.negative.test(raw)||/^(?:no idea|not sure|i (?:do not|don't) know|idk|none|n\/a|pata nahi|नहीं पता|தெரியாது)[. !]*$/i.test(raw)) {
+      return this.send(c,say(c,c.asking==='street'?'line1':c.asking||'line1'));
+    }
     const got=n.parseAddress(raw,c.asking,c.draft);
+    if (!Object.keys(got).length && /wrong|incorrect|mistake|change|update|correct|galat|बदल|गलत|தவறு|மாற்ற/i.test(raw)) {
+      const field=/\bpin(?:\s*code)?\b|पिन|பின்|அஞ்சல்/i.test(raw)?'pincode':
+        /land\s?mark|निशानी|पहचान|அடையாளம்/i.test(raw)?'landmark':'line1';
+      delete c.draft[field];
+      if (field==='pincode') delete c.draft.checked;
+      c.asking=field;
+      return this.send(c,say(c,field));
+    }
+    if (!Object.keys(got).length && !c.asking && c.draft.checked) {
+      c.asking='line1';delete c.draft.line1;return this.send(c,say(c,'line1'));
+    }
     if (c.draft.line1 && c.asking==='street' && !got.line1 && !got.pincode && !got.landmark)
       got.line1=c.draft.line1+', '+raw;
     const draft={...c.draft,...got};
@@ -179,7 +194,7 @@ export class Desk {
       c.asking=missing;
       return this.send(c,say(c,missing));
     }
-    const street=draft.line1.replace(/^(?:flat|house|plot|shop|door|apt|h\.?no|villa|मकान|வீட்டு எண்)?\s*(?:no\.?|#|number)?\s*[a-z-]*\d+[\w/-]*/i,'');
+    const street=draft.line1.replace(/^(?:flat|house|plot|shop|door|apt|h\.?no|villa|मकान|வீட்டு எண்)?\s*(?:no\.?|#|number|नंबर|संख्या|எண்)?\s*[a-z-]*\d+[\w/-]*/i,'');
     if (!/\p{L}/u.test(street)) {
       c.asking='street'; return this.send(c,say(c,'line1'));
     }
@@ -198,10 +213,11 @@ export class Desk {
     }
     return this.commit(c,{action:'opt_out',payload:{}},defer);
   }
-  async receive(id,raw) {
+  async receive(id,raw,revision) {
     return this.serial(id,async c=>{
       if (this.stopped(c)) return;
       const t=n.normalize(raw);
+      if (revision!==undefined && revision!==c.messages.length && !n.optout.test(t)) throw new Failure(409);
       c.messages.push({at:this.now(),sender:'customer',text:raw});
       c.replied=true;
       this.log(c,'Customer replied');
@@ -238,7 +254,15 @@ export class Desk {
         return this.send(c,say(c,'policy'));
       }
       let {date,slot,ambiguous,correction,clock}=n.schedule(t,this.now());
+      if (n.priorPayment.test(t)) return this.handoff(c,'Customer reports prior payment');
+      if (n.newCity.test(t)) return this.handoff(c,'Potential city change');
       const cash=n.cash.test(t);
+      const paymentContext=!n.onlineMention.test(t)||n.paymentVerb.test(t);
+      const online=!cash && paymentContext && n.pay.test(t);
+      if (!online && !date && !slot && n.cashUnavailable.test(t) && c.mode==='COD') {
+        c.draft={}; c.asking=null;
+        return this.send(c,say(c,this.rules(c).actions.includes('prepaid')?'COD_NOT_READY':'when'));
+      }
       if (cash && !date && !slot && c.mode==='COD') {
         c.draft={};c.asking=null;
         this.log(c,'Customer prefers cash on delivery');
@@ -248,13 +272,13 @@ export class Desk {
         c.draft={}; c.asking=null;
         return this.send(c,say(c,'redirect'));
       }
+      if (c.asking && (n.affirmative(t) || n.negative.test(t))) return this.address(c,t);
       if (/^(?:english|hindi|tamil|hinglish|हिंदी|हिन्दी|தமிழ்)$/i.test(t)) return this.send(c,opening(c,this.rules(c)));
       if (n.offTopic.test(t) || ambiguous) return this.redirect(c);
       let intent=n.predict(t);
       const cancel=(!correction && !cash && n.refuse.test(t)) || (c.reason==='CUSTOMER_REFUSED' && n.negative.test(t));
-      const online=!cash && n.pay.test(t);
       const address=n.addressCue.test(t);
-      if (intent==='redirect' && !pending && !address && !c.asking && !cancel && !online &&
+      if (intent==='redirect' && paymentContext && !pending && !address && !c.asking && !cancel && !online &&
           !cash && !date && !slot && !n.affirmative(t) && !n.negative.test(t)) {
         const guess=await this.ai.classify(t,c.lang);
         if (guess.state!=='skipped') {
@@ -276,7 +300,7 @@ export class Desk {
       if (cancel || (intent==='rto' && !date && !slot)) {
         c.draft={}; return this.propose(c,'rto',{reason:'customer_refused'});
       }
-      if (online || (!cash && intent==='prepaid' && !date && !slot)) {
+      if (online || (!cash && paymentContext && intent==='prepaid' && !date && !slot)) {
         c.draft={}; return this.propose(c,'prepaid',{mode:'prepaid'});
       }
       if (address || intent==='address_update' || (!date && !slot &&

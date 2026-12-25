@@ -128,7 +128,17 @@ label input:not([type=checkbox]),select{display:block;width:100%;border:1px soli
 .phone .bubble{margin-bottom:12px;border:none;box-shadow:0 1px 2px #2f271817;font-size:15px}
 .bubble.mine{background:#d7f8cd;margin-left:auto;border-radius:14px 4px 14px 14px}
 .bubble small{display:block;margin:4px 0 -5px;text-align:right;font-size:10px}
-.phone .entry{margin:12px;border-radius:24px}
+.phone #feed{min-height:0}
+.phone .entry{margin:9px 12px;border-radius:24px}
+.phone .entry input{padding:4px}
+.phone .entry button{max-width:40%;white-space:normal}
+.quick{display:flex;flex-wrap:wrap;gap:7px;max-height:25dvh;overflow-y:auto;padding:13px 12px 4px;background:#fafafa}
+.phone .quick button{color:#076855;border:1px solid #bbdcd3;background:white;font-size:13px;white-space:normal;padding:8px 13px;font-weight:550;line-height:1.45}
+.phone .quick button:hover{background:#e7f9f4}
+.phone .quick button:first-child{color:white;background:#087e6b}
+.phone .chatbar{box-shadow:0 2px 7px #0c413715;z-index:1}
+.phone #hint{padding:0 14px 12px;line-height:1.5}
+.phone #hint.warning{color:#934c1e}
 .phone .entry input{font-size:16px}
 .phone button{background:#087e6b;border:none;border-radius:22px}
 #hint{text-align:center;font-size:11px;padding-bottom:12px}

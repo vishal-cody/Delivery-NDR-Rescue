@@ -131,8 +131,8 @@ function lab() {
   ]));
   return `<div class="panels">
     ${Object.entries(names).map(([k,title])=>`<article class="suite ${r&&selected===k?'picked':''}"><div class="between"><h2>${title}</h2>${results[k]?`<button class="textlink" data-result="${k}">View ${results[k].passed}/${results[k].total}</button>`:''}</div>
-    <p>${k==='pilot'?'Run all 300 supplied conversations. Checks exact dates, time slots, address fields, writes, reminders and STOP.':'Run 30 custom scenarios including conflicting instructions, multilingual edits, lost responses and manual takeover.'}</p>
-    <button class="primary" data-suite="${k}" ${running?'disabled':''}>${running===k?'Running…':k==='pilot'?'Run 300 conversations':'Run 30 checks'}</button></article>`).join('')}
+    <p>${k==='pilot'?'Run all 300 supplied conversations. Checks exact dates, time slots, address fields, writes, reminders and STOP.':'Run 50 custom scenarios including conflicting instructions, multilingual edits, lost responses and manual takeover.'}</p>
+    <button class="primary" data-suite="${k}" ${running?'disabled':''}>${running===k?'Running…':k==='pilot'?'Run 300 conversations':'Run 50 checks'}</button></article>`).join('')}
     <p class="wide labnote">Isolated simulator · fixed IST clock · local agent · no external model calls or live shipment writes. Results measure regression coverage.</p>
     ${failure?`<p class="wide error" role="alert">${esc(failure)}</p>`:''}
     ${r?`<article class="wide"><div class="between"><h2>${names[selected]} · ${percent(r.passed,r.total)} passed</h2><button id="download">Export JSON</button></div>
