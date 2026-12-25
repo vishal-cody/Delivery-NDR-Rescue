@@ -15,9 +15,9 @@ export function sample(i,reason,language,now) {
   };
 }
 
-export async function seed(desk) {
+export async function seed(desk,{synthetic=false}={}) {
   if ([...desk.cases.values()].some(c=>c.tenant==='demo')) return;
-  if (process.env.DEMO_PACK) {
+  if (!synthetic && process.env.DEMO_PACK) {
     const rows=readFileSync(process.env.DEMO_PACK,'utf8').trim().split(/\r?\n/);
     for (const line of rows) desk.ingest(JSON.parse(line));
     return;

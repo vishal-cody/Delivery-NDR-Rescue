@@ -1,3 +1,4 @@
+import {voiceView} from './voice.js';
 const minute=60000;
 const good=new Set(['reattempt','address_update','prepaid']);
 const money=name=>Math.max(0,Number(process.env[name]||0)||0);
@@ -20,6 +21,7 @@ export function triage(c,now) {
   else if (c.state==='syncing') {priority=2;why='Verifying write';}
   else if (c.dispatchAt && c.dispatchAt-now<=30*minute) {priority=3;why='Dispatch approaching';}
   else if (now>=due) {priority=3;why='Open over two hours';}
+  else if (c.voice?.stage==='confirm') {priority=2;why='Awaiting voice confirmation';}
   else if (c.attempt>1 && c.replied) {priority=3;why='Repeat attempt · replied';}
   else if (c.state==='confirm') {priority=2;why='Awaiting confirmation';}
   else if (c.replied) {priority=2;why='Customer replied';}
@@ -44,6 +46,7 @@ export function audit(cases) {
 export function detail(c,now) {
   const {ticket,ndr,events,amount,mode,created,failed,proposal,messages,reviewReason}=c;
   return {...summary(c,now),ticket,ndr,events,amount,mode,created,failed,proposal,messages,reviewReason,
+    voice:voiceView(c),mayCall:c.state==='waiting'&&!c.replied&&!c.reminded&&!c.voice,
     operations:c.operations.map(receipt)};
 }
 

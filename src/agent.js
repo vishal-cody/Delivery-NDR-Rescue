@@ -3,6 +3,7 @@ import { Policies } from './policies.js';
 import { Failure, matches, Simulator, Transport } from './tms.js';
 import { say, languages } from './words.js';
 import * as n from './understand.js';
+import {VoiceReminders} from './voice.js';
 import { Interpreter } from './interpret.js';
 
 export const reasons=['CUSTOMER_NOT_REACHABLE','ADDRESS_ISSUE','CUSTOMER_REFUSED','COD_NOT_READY','FUTURE_DELIVERY_REQUESTED'];
@@ -26,6 +27,7 @@ export class Desk {
   constructor(store,{now=Date.now,makeClient=key=>new Transport(key),reminder=60,escalate=60,ai=new Interpreter()}={}) {
     Object.assign(this,{store,now,makeClient,reminder,escalate,ai});
     this.policies=new Policies(store);
+    this.voice=new VoiceReminders(this);
     this.cases=new Map();
     this.lookups=new Map();
     this.clients=new Map([['demo',new Simulator(store)]]);
@@ -186,6 +188,16 @@ export class Desk {
     const {line1,landmark,pincode}=draft;
     this.propose(c,'address_update',{line1,landmark,city:c.city,pincode});
   }
+  async optOut(c,ack=true,defer=false) {
+    if (ack) this.send(c,say(c,'stop'));
+    this.store.put('block:'+c.contact,true);
+    for (const other of this.cases.values()) if (other.contact===c.contact) {
+      this.voice.end(other);
+      other.state='stopped'; other.proposal=null; other.owner=null;
+      this.log(other,'Opt-out · all messages suppressed'); this.persist(other);
+    }
+    return this.commit(c,{action:'opt_out',payload:{}},defer);
+  }
   async receive(id,raw) {
     return this.serial(id,async c=>{
       if (this.stopped(c)) return;
@@ -195,15 +207,8 @@ export class Desk {
       this.log(c,'Customer replied');
       const lang=n.language(t,c.lang);
       if (languages.includes(lang) && this.rules(c).languages.includes(lang)) c.lang=lang;
-      if (n.optout.test(t)) {
-        this.send(c,say(c,'stop'));
-        this.store.put('block:'+c.contact,true);
-        for (const other of this.cases.values()) if (other.contact===c.contact) {
-          other.state='stopped'; other.proposal=null; other.owner=null;
-          this.log(other,'Opt-out · all messages suppressed'); this.persist(other);
-        }
-        return this.commit(c,{action:'opt_out',payload:{}});
-      }
+      if (n.optout.test(t)) return this.optOut(c);
+      this.voice.end(c);
       if (c.state==='human' || c.state==='review') return;
       if (closed.has(c.state)) {
         const change=n.schedule(t,this.now());
@@ -306,7 +311,7 @@ export class Desk {
     this.log(c,'Date outside delivery calendar');
     this.send(c,say(c,'invalid',{dates:n.dates(this.now()).join(', ')}));
   }
-  async commit(c,{action,payload}) {
+  async commit(c,{action,payload},defer=false) {
     if (action!=='opt_out') {
       if (!this.rules(c).actions.includes(action) || !this.rules(c).languages.includes(c.lang) || this.stopped(c) || c.operations.some(o=>o.action!=='opt_out'))
         return this.handoff(c,'Blocked a conflicting operation');
@@ -321,6 +326,14 @@ export class Desk {
     this.log(c,'Write prepared · '+action+' · '+key.slice(0,8));
     this.persist(c);
     await this.store.flush();
+    if (defer) {
+      // Voice webhooks have a short time budget. The durable intent is in the
+      // journal before we return. A restart recovers it through tick().
+      this.serial(c.id,async row=>{
+        if (op.phase==='prepared') await this.execute(row,op);
+      }).catch(()=>{});
+      return;
+    }
     return this.execute(c,op);
   }
   async execute(c,op,recovering=false) {
@@ -378,14 +391,23 @@ export class Desk {
       if (c.operations.some(op=>op.phase==='prepared') && !this.queue.has(c.contact)) {
         await this.reconcile(c.id);
       }
+      if (this.voice.expired(c,due)) {
+        await this.serial(c.id,row=>{
+          if (!this.voice.expired(row,due)) return;
+          this.voice.end(row);
+          this.handoff(row,'Voice reminder timed out',null);
+        });
+      }
       if (c.state!=='waiting' || c.replied) continue;
       if (due-(c.reminded||c.created)<(c.reminded?this.escalate:this.reminder)*minutes) continue;
       await this.serial(c.id,async row=>{
         if (row.state!=='waiting' || row.replied || this.stopped(row)) return;
         if (!row.reminded && due-row.created>=this.reminder*minutes) {
+          if (await this.voice.begin(row,'live')) return;
           row.reminded=due; this.send(row,say(row,'reminder'));
           this.log(row,'Single reminder sent');
         } else if (row.reminded && due-row.reminded>=this.escalate*minutes) {
+          this.voice.end(row);
           row.outcome='no_reply'; this.handoff(row,'No response after reminder',null);
         }
       });
@@ -396,6 +418,7 @@ export class Desk {
     return this.serial(id,c=>{
       if (this.stopped(c) || c.state==='syncing') throw new Failure(409);
       if (command==='take' && (!c.owner || c.owner===owner)) {
+        this.voice.end(c);
         c.reviewReason||='Manual takeover';
         c.owner=owner; c.state='human'; c.proposal=null; c.draft={}; c.asking=null;
         this.log(c,'Human takeover · automation paused'); return;

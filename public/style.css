@@ -133,6 +133,19 @@ label input:not([type=checkbox]),select{display:block;width:100%;border:1px soli
 .phone button{background:#087e6b;border:none;border-radius:22px}
 #hint{text-align:center;font-size:11px;padding-bottom:12px}
 [hidden]{display:none!important}
+.phonepanel{width:100%;margin-top:17px;padding:15px;color:#174d49;background:#edfbf7;border:1px solid #c6e7dc;border-radius:13px}
+.phonepanel .between b,.voicestate{display:flex;align-items:center;gap:7px}
+.phonepanel .between button{font-size:11px;padding:6px 9px}
+.phonepanel p{margin-top:10px;font-size:13px;color:#265654;overflow-wrap:anywhere}
+.phonepanel small{white-space:normal;font-size:11px;line-height:1.5;display:block}
+.keypad{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:12px 0}
+.keypad button{justify-content:flex-start;padding:6px 9px;font-size:12px;border-color:#c7e3da}
+.keypad b{display:grid;place-items:center;background:#e6f6f1;border-radius:6px;width:22px;height:22px}
+.voicestate{margin-top:14px;font-size:12px;color:var(--green)}
+.voicestate svg{width:15px;height:15px}
+.controls{flex-wrap:wrap;gap:5px 9px}
+.controls button svg{width:14px;height:14px}
+@media(max-width:400px){.phonepanel{padding:10px}.phonepanel .between{flex-wrap:wrap;gap:6px}.keypad button{font-size:11px}.controls a,.controls button{font-size:11px}}
 .tools,.datechips,.seg,.costtotal{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .tools{gap:0}
 .tools .applied,.seg .chosen{background:var(--tint);color:var(--accent)}

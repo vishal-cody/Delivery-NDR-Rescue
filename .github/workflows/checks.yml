@@ -11,6 +11,25 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --ignore-scripts
-      - run: node --check public/app.js && node --check public/chat.js
+      - run: node --check public/app.js && node --check public/chat.js && node --check public/panels.js
       - run: npm test
       - run: docker build -t relay-ndr .
+      - name: Run the image against PostgreSQL and verify a restart
+        shell: bash
+        run: |
+          set -euo pipefail
+          export OPS_TOKEN="$(openssl rand -hex 32)"
+          export STORAGE_SECRET="$(openssl rand -hex 32)"
+          export POSTGRES_PASSWORD="$(openssl rand -hex 20)"
+          export DATABASE_URL="postgres://postgres:$POSTGRES_PASSWORD@db:5432/postgres"
+          docker network create relay-ci
+          docker run -d --network relay-ci --name db -e POSTGRES_PASSWORD postgres:16-alpine
+          for attempt in {1..30}; do
+            docker exec db pg_isready -h 127.0.0.1 -U postgres && break
+            sleep 1
+          done
+          docker run -d --network relay-ci --name desk -p 127.0.0.1:8787:8787 \
+            -e DATABASE_URL -e STORAGE_SECRET -e OPS_TOKEN -e ENABLE_EVAL=true -e PUBLIC_DEMO=true relay-ndr
+          node scripts/probe.js container
+          docker restart desk
+          node scripts/probe.js restored

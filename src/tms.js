@@ -127,9 +127,17 @@ export function matches({action,payload:p}, s) {
 export class Simulator {
   constructor(store) { this.store=store; }
   async check(pin) { return /^(110|226|302|400|411|500|560|600|641|800)\d{3}$/.test(pin); }
-  async read(awb) { return this.store.get('sim:'+awb) || {awb,status:'NDR',timeline:[]}; }
+  snapshot(awb) { return this.store.get('sim:'+awb) || {awb,status:'NDR',timeline:[]}; }
+  async read(awb) {
+    const current=this.snapshot(awb);
+    if (current.timeline.length && this.store.get('pause:'+awb)) {
+      this.store.put('pause:'+awb,false);
+      throw new Failure(503);
+    }
+    return current;
+  }
   async write(awb,{action,key,payload},trace) {
-    const s=await this.read(awb);
+    const s=this.snapshot(awb);
     if (s.timeline.some(t=>t.key===key)) return s;
     switch(action) {
       case 'reattempt': s.status='REATTEMPT_SCHEDULED'; s.next_attempt=payload; break;

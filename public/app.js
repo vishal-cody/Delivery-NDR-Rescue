@@ -1,6 +1,7 @@
 import {showPanel} from './panels.js';
 const $=id=>document.getElementById(id);
 const paths={
+  phone:'M4 3h4l2 5-3 2q3 5 7 7l2-3 5 2v4q0 2-3 1Q5 17 3 6q-1-3 1-3z',
   lab:'M9 3h6m-5 0v7l-6 9q0 2 2 2h12q2 0 2-2l-6-9V3M8 14h8',
   rank:'M3 5h11M3 11h8M3 17h4M17 20V7m-4 4 4-4 4 4',
   inbox:'M3 14l3-10h12l3 10v6H3z M3 14h5l2 3h4l2-3h5',
@@ -45,10 +46,16 @@ function toast(text) {
   $('toast').textContent=text; $('toast').hidden=false;
   clearTimeout(toastTimer); toastTimer=setTimeout(()=>$('toast').hidden=true,4000);
 }
-async function api(path,data) {
+async function api(path,data,retried=false) {
   const res=await fetch('/api/'+path,{headers:{Authorization:'Bearer '+(sessionStorage.token||''),'Content-Type':'application/json'},
     ...(data?{method:'POST',body:JSON.stringify(data)}:{})});
   const obj=await res.json();
+  if (res.status===401 && obj.preview && path==='desk' && !retried) {
+    const room=await api('preview',{});
+    sessionStorage.token=room.token;
+    if (selected) {choose(null);document.body.classList.remove('focused');}
+    return api(path,null,true);
+  }
   if (res.status===401 && !$('modal').open) account(true);
   if (!res.ok) throw new Error(obj.error);
   return obj;
@@ -69,9 +76,11 @@ function select(key,title,choices,all=false) {
   return `<label>${title}<select name="${key}">${all?'<option value="">Any</option>':''}${choices.map(v=>`<option value="${esc(v)}" ${filters[key]===v&&all?'selected':''}>${esc(label[v]||v)}</option>`).join('')}</select></label>`;
 }
 function account(login=false) {
-  modal(login?'Sign in to the desk':'Desk profile',`<label>Operator name<input name="owner" required maxlength="50" value="${esc(name())}"></label><label>Access token<input type="password" name="token" placeholder="${login?'Required':'Leave blank to keep current session'}"></label>`,'Continue',data=>{
+  modal(login?'Sign in to the desk':'Desk profile',`${session?.preview?'<p>You are using a private simulation. It expires after 30 minutes of inactivity or a server restart. Enter an operator token to switch to the protected workspace.</p>':''}<label>Operator name<input name="owner" required maxlength="50" value="${esc(name())}"></label><label>Access token<input type="password" name="token" placeholder="${login?'Required':'Leave blank to keep current session'}"></label>`,'Continue',data=>{
     sessionStorage.operator=data.owner;
-    if (data.token) sessionStorage.token=data.token;
+    if (data.token && data.token!==sessionStorage.token) {
+      sessionStorage.token=data.token;location.reload();return;
+    }
     $('account').textContent=name().slice(0,2).toUpperCase(); refresh();
   },()=>{sessionStorage.clear();location.reload();});
 }
@@ -79,8 +88,8 @@ $('account').textContent=name().slice(0,2).toUpperCase();
 $('account').onclick=()=>account();
 $('create').onclick=()=>modal('New simulation',select('reason','Why did the attempt fail?',reasons)+
   select('lang','Preferred language',langs)+
-  '<label class="tick"><input type="checkbox" name="drop">Lose the first write response</label><p>Use a new simulated shipment. No courier is contacted.</p>','Start chat',async d=>{
-    const row=await api('demo',{...d,drop:!!d.drop});
+  '<label class="tick"><input type="checkbox" name="drop">Lose the first write response</label><label class="tick"><input type="checkbox" name="pause">Fail the first verification read</label><p>Use a new simulated shipment. No courier is contacted.</p>','Start chat',async d=>{
+    const row=await api('demo',{...d,drop:!!d.drop,pause:!!d.pause});
     tab='All';filters={};$('query').value='';source='simulate';
     choose(row.id); location.hash='inbox'; await refresh();
   });
@@ -128,6 +137,7 @@ function renderList() {
 $('tabs').onclick=e=>{const t=e.target.closest('[data-tab]');if(t){tab=t.dataset.tab;visible=80;renderList();}};
 $('query').oninput=()=>{visible=80;renderList();};
 function choose(id) {
+  if(current?.voice?.active) window.speechSynthesis?.cancel();
   selected=id;current=null;last='';source='simulate';
   document.body.classList.add('focused');
   $('composer').replaceChildren();
@@ -141,6 +151,30 @@ $('list').onclick=e=>{
   if (row) {choose(row.dataset.id);renderList();load().catch(err=>toast(err.message));}
   if (e.target.id==='more') {visible+=80;renderList();}
 };
+function phonePanel(c) {
+  const v=c.voice;
+  if (!v?.active) return '';
+  const confirm=v.stage==='confirm';
+  const options=confirm?[['1','Confirm'],['2','Change']]:
+    [...(v.retry?[['1','Morning'],['2','Afternoon'],['3','Evening']]:[]),...(v.returns?[['4','Return']]:[])];
+  options.push(['0','Ask desk'],['9','Opt out']);
+  const demo=v.mode==='demo';
+  return `<div class="phonepanel"><div class="between"><b>${icon('phone')}${demo?'Voice simulator':'Outbound reminder'}</b>
+    ${demo?'<button data-action="play">Play prompt</button>':'<small>In progress</small>'}</div>
+    <p lang="${esc(v.language)}">${esc(v.prompt)}</p>
+    ${demo?`<div class="keypad">${options.map(([n,name])=>`<button data-digit="${n}"><b>${n}</b>${name}</button>`).join('')}</div>
+      <small>Test keypad · no real call · a chat reply ends the call</small>`:''}</div>`;
+}
+function playPrompt() {
+  const v=current?.voice;
+  if (!v?.active||v.mode!=='demo') return;
+  if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) return toast('This browser cannot play a voice prompt.');
+  speechSynthesis.cancel();
+  const speech=new SpeechSynthesisUtterance(v.prompt);
+  speech.lang=v.language;
+  speech.onerror=e=>{if (!['canceled','interrupted'].includes(e.error)) toast('No matching voice is available. Use the text and keypad.');};
+  speechSynthesis.speak(speech);
+}
 function renderCase(c) {
   const human=c.state==='human', stopped=c.state==='stopped';
   const mine=human && c.owner===name();
@@ -152,18 +186,19 @@ function renderCase(c) {
   const left=c.due-Date.now();
   const clock=c.due?(left<0?duration(-left)+' overdue':duration(left)+' left'):'';
   if ($('countdown')) $('countdown').textContent=clock;
-  const body=JSON.stringify([c.messages,c.state,c.events,c.why,source,c.owner,name()]);
+  const body=JSON.stringify([c.messages,c.state,c.events,c.voice,c.why,source,c.owner,name()]);
   if (last===body) return;
   last=body;
   const scroll=$('details').scrollTop;
   const feed=$('feed');
   feed.innerHTML=`<div class="dayline">${stamp(c.created)} · IST</div>`+c.messages.map(m=>
-    `<div class="talk ${m.sender}"><div class="by">${({customer:'Customer',ops:'Support desk',agent:'Relay AI'})[m.sender]} <small>${time(m.at)}</small></div><div class="bubble">${esc(m.text)}</div></div>`).join('');
+    `<div class="talk ${m.sender}"><div class="by">${({customer:'Customer',ops:'Support desk',agent:'Relay AI'})[m.sender]} <small>${time(m.at)}</small></div><div class="bubble">${esc(m.text)}</div></div>`).join('')+phonePanel(c);
   feed.scrollTop=feed.scrollHeight;
   const canSim=session.demo && !stopped;
   const sim=canSim && (!mine||source==='simulate');
   const panel=`<div class="between controls">${canSim?`<button class="mode ${sim?'on':''}" data-action="simulate">Simulate customer</button>`:''}
     ${mine?`<button class="mode ${sim?'':'on'}" data-action="reply">Desk reply</button><button data-action="close">Close case</button>`:''}
+    ${canSim&&c.mayCall?`<button data-action="voice-demo">${icon('phone')}Try voice</button>`:''}
     ${!stopped?`<a target="_blank" rel="noopener" href="/chat.html#${c.id}/${c.ticket}">Open chat ${icon('open')}</a>`:''}</div>`;
   const draft=$('message')?.value||'';
   $('composer').innerHTML=panel+((sim||mine)?`<form class="entry" id="entry">
@@ -185,6 +220,7 @@ function renderCase(c) {
     <dl>${[['Reason',label[c.reason]],['City',c.city],['Payment',c.mode+' · ₹'+Number(c.amount).toLocaleString('en-IN')],['Attempt',c.attempt+' · '+stamp(c.failed)+', '+time(c.failed)],
       ['First contact',duration(c.reach)],...(c.dispatchAt?[['Dispatch',stamp(c.dispatchAt)+' · '+time(c.dispatchAt)]]:[])].map(([k,v])=>`<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}${c.due?`<dt>2h target</dt><dd id="countdown">${clock}</dd>`:''}</dl>
     ${c.priority>=2?`<div class="why detailwhy rank${c.priority}">${esc(c.why)}</div>`:''}
+    ${c.voice?`<div class="voicestate">${icon('phone')}${c.voice.mode==='demo'?'Simulator':'Call'} · ${esc(({menu:'Choosing action',confirm:'Confirming',ended:'Call ended',queued:'Request received',stop:'Opted out',desk:'Sent to desk'})[c.voice.stage])}</div>`:''}
     ${status?`<div class="proposal"><b>${icon('clock')}Awaiting confirmation</b><div>${label[status]}${payload.date?' · '+stamp(Date.parse(payload.date))+' · '+esc(payload.slot):''}</div></div>`:''}
     ${c.operations.map(o=>`<div class="proposal ${o.phase}"><b>${icon(o.phase==='verified'?'check':'clock')}${label[o.action]} · ${esc(o.phase)}</b>
       <div>${esc(o.date?o.date+' · '+o.slot:o.receipt||'TMS')} · ${o.key}</div></div>`).join('')}
@@ -196,20 +232,24 @@ async function act(command,text) {
   if (busy) return;
   busy=true;
   const id=selected;
+  if(current?.voice?.active) window.speechSynthesis?.cancel();
   const entry=$('message');
   if (entry) entry.disabled=true;
   try {
-    const c=await api('cases/'+id,{command,text,owner:name()});
+    const c=await api('cases/'+id,{command,text,owner:name(),step:current?.voice?.step});
     if (selected!==id) return;
     if (command==='take') source='reply';
-    if (entry) entry.value='';
+    if (entry && ['send','simulate'].includes(command)) entry.value='';
     current=c;renderCase(c);
-    if (text) $('message')?.focus();
+    if (text&&command!=='voice-key') $('message')?.focus();
   } catch (err) {toast(err.message);}
   finally {busy=false;if (entry) entry.disabled=false;refresh();}
 }
 $('desk').addEventListener('click',e=>{
   const cmd=e.target.closest('[data-action]')?.dataset.action;
+  const digit=e.target.closest('[data-digit]')?.dataset.digit;
+  if (digit) return act('voice-key',digit);
+  if (cmd==='play') return playPrompt();
   if (cmd==='back') document.body.classList.remove('focused');
   else if (cmd==='simulate'||cmd==='reply') {
     source=cmd; if ($('message')) $('message').value='';renderCase(current);
@@ -253,13 +293,17 @@ async function refresh() {
   polling=true;
   try {
     session=await api('desk');
-    $('sync').textContent=session.demo?'Simulation':session.health.status;
+    $('sync').textContent=session.preview?'Private demo':session.demo?'Simulation':session.health.status;
     $('sync').className=session.demo?'demo':'';
     selected??=session.rows[0]?.id;
     renderStats(session.stats);page();renderList();
-    if (view==='inbox') await load();
+    if (view==='inbox' && selected) await load();
+    if (!selected) {
+      $('feed').innerHTML='<div class="empty">Waiting for open NDRs from the transport system.</div>';
+      $('details').innerHTML='<div class="empty">Select a shipment to see its timeline.</div>';
+    }
   } catch(err){$('sync').textContent='Offline';if (!$('modal').open) toast(err.message);}
   finally {polling=false;}
 }
-window.onhashchange=()=>{view=location.hash.slice(1)||'inbox';page();window.scrollTo(0,0);refresh();};
+window.onhashchange=()=>{if(current?.voice?.active) window.speechSynthesis?.cancel();view=location.hash.slice(1)||'inbox';page();window.scrollTo(0,0);refresh();};
 page();refresh();setInterval(()=>{if (!document.hidden && !$('modal').open) refresh();},4000);

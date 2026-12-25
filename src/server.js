@@ -10,6 +10,8 @@ import { sample,seed } from './demo.js';
 import { languages } from './words.js';
 import { dates } from './understand.js';
 import { configuredInterpreter } from './interpret.js';
+import { Previews } from './preview.js';
+import { configuredCalls } from './voice.js';
 import { runSuite } from './lab/index.js';
 
 const types={html:'text/html',js:'text/javascript',css:'text/css',svg:'image/svg+xml'};
@@ -25,9 +27,9 @@ function string(value,max=1500) {
   if (typeof value!=='string' || !value.trim() || value.length>max) throw new Failure(400);
   return value.trim();
 }
-async function body(req) {
+async function body(req,form=false) {
   if (req.method!=='POST') return {};
-  if (!req.headers['content-type']?.startsWith(json)) throw new Failure(415);
+  if (!req.headers['content-type']?.startsWith(form?'application/x-www-form-urlencoded':json)) throw new Failure(415);
   let size=0, parts=[];
   for await (const chunk of req) {
     size+=chunk.length;
@@ -35,21 +37,22 @@ async function body(req) {
     parts.push(chunk);
   }
   try {
-    const value=JSON.parse(Buffer.concat(parts).toString());
+    const raw=Buffer.concat(parts).toString();
+    if (form) {
+      const fields=new URLSearchParams(raw);
+      if (fields.size!==new Set(fields.keys()).size) throw new Failure(400);
+      return Object.fromEntries(fields);
+    }
+    const value=JSON.parse(raw);
     if (!value || Array.isArray(value) || typeof value!=='object') throw new Error();
     return value;
   } catch {throw new Failure(400);}
 }
 import {summary,detail,report,audit} from './operations.js';
 const equal=(a,b)=>Buffer.byteLength(a)===Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a),Buffer.from(b));
-export function api(desk,{token='',key='',evalOn=false,health={}}={}) {
-  const scope=desk.scope(key);
-  const own=id=>{
-    const c=desk.get(id);
-    if (c.tenant!==scope) throw new Failure(404);
-    return c;
-  };
-  return http.createServer(async(req,res)=>{
+export function api(root,{token='',key:primaryKey='',evalOn=false,health:primaryHealth={},previews=false}={}) {
+  const pool=previews&&token?new Previews():null;
+  const server=http.createServer(async(req,res)=>{
     try {
       const url=new URL(req.url,'http://local');
       const path=url.pathname;
@@ -57,10 +60,31 @@ export function api(desk,{token='',key='',evalOn=false,health={}}={}) {
       const post=req.method==='POST';
       if (!post && assets.has(file))
         return send(res,200,readFileSync(new URL('../public/'+file,import.meta.url)),types[file.split('.').pop()]);
-      if (path==='/healthz') return send(res,desk.store.available?200:503,{ok:desk.store.available});
-      if (!desk.store.available) throw new Failure(503);
+      if (path==='/healthz') return send(res,root.store.available?200:503,{ok:root.store.available});
+      if (!root.store.available) throw new Failure(503);
+      const voice=path.match(/^\/api\/voice\/([a-f0-9-]{36})\/([a-f0-9-]{36})\/(menu|status|key-[1-6])$/);
+      if (post && voice) {
+        const xml=await root.voice.callback(req.url,voice,req.headers['x-twilio-signature'],await body(req,true));
+        return send(res,200,xml,'text/xml');
+      }
       const b=await body(req);
-      if (path.startsWith('/api/eval/')) {
+      const auth=req.headers.authorization||'';
+      if (post && path==='/api/preview' && pool) {
+        if (req.headers.origin && new URL(req.headers.origin).host!==req.headers.host) throw new Failure(403);
+        return send(res,200,{token:await pool.create()});
+      }
+      const evaluation=path.startsWith('/api/eval/');
+      const trial=pool&&!evaluation?await pool.match(auth,path==='/api/chat'?b:null,post,path):null;
+      const desk=trial||root;
+      const key=trial?'':primaryKey;
+      const health=trial?{status:'Local simulator',storage:'Temporary demo',provider:'local',voice:'Voice simulator'}:primaryHealth;
+      const scope=desk.scope(key);
+      const own=id=>{
+        const c=desk.get(id);
+        if (c.tenant!==scope) throw new Failure(404);
+        return c;
+      };
+      if (evaluation) {
         if (!evalOn || !post) throw new Failure(404);
         if (path==='/api/eval/conversations') {
           const awb=string(b.awb,80), k=string(b.tms_api_key,512);
@@ -79,8 +103,11 @@ export function api(desk,{token='',key='',evalOn=false,health={}}={}) {
         if (b.text!==undefined) await desk.receive(c.id,string(b.text));
         return send(res,200,{messages:c.messages,brand:c.brand,awb:c.awb,lang:c.lang,state:c.state});
       }
-      const auth=req.headers.authorization||'';
-      if (token && !equal(auth,'Bearer '+token)) throw new Failure(401);
+      if (!trial && token && !equal(auth,'Bearer '+token)) {
+        if (pool&&!post&&path==='/api/desk'&&(auth==='Bearer'||!auth||auth.startsWith('Bearer preview_')))
+          return send(res,401,{preview:true});
+        throw new Failure(401);
+      }
       if (!token && !/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host||'')) throw new Failure(403);
       if (post && req.headers.origin && new URL(req.headers.origin).host!==req.headers.host) throw new Failure(403);
       if (post && path==='/api/lab/run') return send(res,200,await runSuite(b.suite));
@@ -98,11 +125,15 @@ export function api(desk,{token='',key='',evalOn=false,health={}}={}) {
         const stats=report(all,now);
         const transport=desk.clients.get(scope)?.metrics?.();
         return send(res,200,{stats,rows:all.map(c=>summary(c,now)).sort((a,b)=>b.updated-a.updated),
-          demo:!key,brands:desk.policies.list(scope,all),health:{...health,transport},dates:dates(now)});
+          demo:!key,preview:!!trial,brands:desk.policies.list(scope,all),health:{...health,transport},dates:dates(now)});
       }
       if (!key && post && path==='/api/demo') {
         if (!reasons.includes(b.reason) || !languages.includes(b.lang)) throw new Failure(400);
         const c=desk.ingest(sample(desk.cases.size+10000,b.reason,b.lang,desk.now()));
+        if (b.pause===true) {
+          desk.store.put('pause:'+c.awb,true);
+          desk.log(c,'Simulation · first verification will fail'); desk.persist(c);
+        }
         if (b.drop===true) {
           desk.store.put('drop:'+c.awb,true);
           desk.log(c,'Simulation · next write will lose its response'); desk.persist(c);
@@ -115,6 +146,8 @@ export function api(desk,{token='',key='',evalOn=false,health={}}={}) {
       const c=own(match[1]);
       if (post) {
         if (!key && b.command==='simulate') await desk.receive(c.id,string(b.text));
+        else if (!key && ['voice-demo','voice-key'].includes(b.command))
+          await desk.voice.simulate(c.id,b.command,b.text,b.step);
         else await desk.ops(c.id,b.command,string(b.owner,50),b.command==='send'?string(b.text):undefined);
       }
       return send(res,200,detail(c,desk.now()));
@@ -126,6 +159,12 @@ export function api(desk,{token='',key='',evalOn=false,health={}}={}) {
         502:'Pilot file unavailable or invalid. Check the archive and retry.',503:'Service temporarily unavailable.'})[status]||'Unable to complete this request.'});
     }
   });
+  if (pool) {
+    const gc=setInterval(()=>pool.clean(),60000);
+    gc.unref();
+    server.once('close',()=>{clearInterval(gc);pool.clean(true);});
+  }
+  return server;
 }
 
 export async function launch() {
@@ -139,7 +178,10 @@ export async function launch() {
   await desk.store.flush();
   desk.ai=configuredInterpreter();
   health.provider=desk.ai.provider;
-  const server=api(desk,{token,key,evalOn:process.env.ENABLE_EVAL==='true',health});
+  desk.voice.provider=await configuredCalls(process.env,desk.scope(key));
+  health.voice=desk.voice.provider?'Allowlisted calls':key?'Chat reminders':'Voice simulator';
+  const server=api(desk,{token,key,evalOn:process.env.ENABLE_EVAL==='true',health,
+    previews:process.env.PUBLIC_DEMO==='true'});
   server.listen(port,host,()=>console.log('Relay listening on port '+port));
   async function timers() {
     try {await desk.store.flush();await desk.tick();} catch {console.warn('Timer pass failed');}
