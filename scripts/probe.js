@@ -10,7 +10,7 @@ if (mode!=='public' && !operator) throw new Error('Private container check needs
 const call=async(path,token,body,expected=200)=>{
   const res=await fetch(origin+path,{redirect:'error',signal:AbortSignal.timeout(90000),
     headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},
-    method:body?'POST':'GET',body:JSON.stringify(body)});
+    method:body?'POST':'GET',body:body?JSON.stringify(body):undefined});
   assert.equal(res.status,expected,'Unexpected HTTP '+res.status+' at '+path.split('/').slice(0,3).join('/'));
   return res.json();
 };
