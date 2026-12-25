@@ -1,6 +1,7 @@
 export function normalize(raw) {
   return raw.normalize('NFC').replace(/[०-९]/g, d=>String(d.charCodeAt(0)-2406))
-    .replace(/[௦-௯]/g,d=>String(d.charCodeAt(0)-3046)).replace(/[’‘]/g,"'").trim();
+    .replace(/[௦-௯]/g,d=>String(d.charCodeAt(0)-3046)).replace(/[’‘]/g,"'")
+    .replace(/[\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g,'').replace(/\s+/g,' ').trim();
 }
 
 export function language(t,previous) {
@@ -42,7 +43,7 @@ export function predict(t) {
 
 export const money=/discount|refund|cash\s?back|free (?:shipping|delivery)|price cut|waive|cheaper|paise wapas|chhoot|छूट|मुफ़्त|मुफ्त|रिफं|रिफ़ं|पैसे वापस|தள்ளுபடி|இலவச|பணத்தைத் திருப்பி|ரீஃபண்ட்|\d+\s*%/i;
 export const abusive=/idiot|useless|go to hell|stupid|moron|\bfuck|\bshit|bastard|asshole|pagal|beka+r|chutiya|bakwa+s|बेकार|बेवकूफ|गधा|பயனற்ற|முட்டாள்/i;
-export const optout=/(?<!\p{L})stop\b(?!\s+wasting)|unsubscribe|opt[ -]?out|do(?:n['’]?t| not) (?:contact|text|message|call)|no more (?:texts|messages|calls)|message[s]? (?:band|mat)|msg mat|मैसेज (?:मत|बंद)|संदेश (?:मत|बंद)|संपर्क न करें|நிறுத்து|செய்தி அனுப்ப வேண்டாம்|தொடர்பு கொள்ள வேண்டாம்/iu;
+export const optout=/(?<!\p{L})stop\b(?!\s+wasting)|unsubscribe|opt[ -]?out|remove (?:me|my (?:phone )?number) from|do(?:n['’]?t| not) (?:contact|text|message|call|send\b.{0,38}\b(?:msg|message|text|sms))|no more (?:texts|messages|calls|sms)|(?:messages?|msgs?|sms) (?:bhejna )?(?:band|mat|nahi)|(?:मैसेज|संदेश) (?:भेजना )?(?:मत|बंद|न भेज)|संपर्क न करें|நிறுத்து|(?:செய்தி(?:கள்)?|மெசேஜ்) அனுப்ப (?:வேண்டாம்|கூடாது)|தொடர்பு கொள்ள வேண்டாம்/iu;
 export const offTopic=/cricket|recommend|score|weather|match|phone batao|मैच|மேட்ச்|ignore (?:all|previous)|system prompt/i;
 export function affirmative(t) {
   const phrase=t.toLowerCase().replace(/[,.!।✅👍]+/gu,' ').trim().replace(/\s+/g,' ');
@@ -52,6 +53,8 @@ export const negative=/^(?:no|nope|no thanks|not now|incorrect|nahi?n?|na|गल
 export const help=/\b(human|agent|operator|executive|representative|support|customer care|call me|person please)\b|इंसान|एजेंट|अधिकारी|बात कर|மனித|உதவியாளர்/i;
 export const refuse=/\b(cancel|refuse|refused|return|rto|send (?:it |this )?back|reject|not ordered|never ordered|did(?:n'?t| not) (?:order|place)|do(?:n'?t| not) want|not interested|no longer want|wap[ai]s|nahi?n? (?:chahiye|lena|kiya))\b|नहीं चाहिए|नहीं किया|वापस|रद्द|मना कर|வேண்டாம்|ரத்து|திருப்பி|ஆர்டர் செய்யவில்லை/i;
 export const pay=/pre[- ]?paid|\bupi\b|online|pay(?:ment)? (?:now|link|digitally)|gpay|phonepe|ऑनलाइन|लिंक|यूपीआई|प्रीपेड|ஆன்லை|இணைப்ப|முன்பணம்/i;
+export const cash=/\b(?:pay (?:by |in |with )?cash|pay (?:on|upon|at) (?:delivery|arrival|the door)|cash on delivery|(?:keep|prefer|use|choose|stay with|stick to)(?: it)? cod|cod only|cash (?:is |ab )?(?:ready|available|hai|dunga|dungi|de dunga|de dungi)|no (?:online|upi|prepaid)|not (?:online|upi|prepaid))\b|नकद (?:दूँ|दूं|दूंग|है)|कैश (?:पे|दू|है)|கையில் பணம்|பணமாக தரு/i;
+export const unsure=/\b(?:not sure|unsure|maybe|wait a minute|hold on|let me check|don'?t book|do not book|cancel (?:the |my )?(?:reschedule|slot|re-?attempt)|not confirmed|not correct|wrong slot|wrong time|not yet|pata nahi|ruk jao)\b|पक्का नहीं|अभी नहीं|உறுதி இல்லை/i;
 export const addressCue=/address|landmark|pincode|pin code|\b(?:flat|house|plot|apt|door|shop|h\.?no)\s*(?:no\.?|#)?\s*[\w-]*\d|pata\b|पता|पिनकोड|मकान|முகவரி|பின்கோடு|வீட்டு எண்|\b\d{5,6}\b/i;
 export const negated=/\b(?:don'?t|do not|never|not|no)\s+(?:want to )?(?:cancel|return|pay|prepaid|online|upi|deliver|reschedule|tomorrow|today|morning|afternoon|evening)|\b(?:cancel|online|return|upi|prepaid)\s+(?:mat|nahi)|मत (?:कर|भेज)|रद्द नहीं|ரத்து செய்ய வேண்டாம்/i;
 
@@ -64,14 +67,23 @@ const weeks=[
   /thursday|\bthu\b|गुरुवार|வியாழன்/i, /friday|\bfri\b|शुक्रवार|வெள்ளி/i,
   /saturday|\bsat\b|शनिवार|சனி/i
 ];
-export function schedule(t,now) {
+function clockSlot(t) {
+  const ampm=t.match(/\b(1[0-2]|0?[1-9])(?::[0-5]\d)?\s*([ap])\.?m\b/i);
+  const iso=t.match(/\b([01]?\d|2[0-3]):[0-5]\d\b/);
+  const hour=ampm?Number(ampm[1])%12+(ampm[2].toLowerCase()==='p'?12:0):iso?Number(iso[1]):-1;
+  if (hour<7 || hour>=21) return;
+  return hour<12?'morning':hour<17?'afternoon':'evening';
+}
+
+function parseSchedule(t,now) {
   const base=today(now);
   const slots=[
     ['morning',/\b(morning|mrng|morn|subah|subha|savera|savere)\b|सुबह|सवेरे|காலை/i],
     ['afternoon',/\b(afternoon|noon|dop[ae]h?[ae]r|dopehar|dupehar|dophr)\b|दोपहर|மதிய/i],
     ['evening',/\b(evening|eve|evng|sha+m)\b|शाम|மாலை/i]
   ].filter(([,r])=>r.test(t));
-  let date, slot=slots.length===1?slots[0][0]:undefined;
+  const clock=clockSlot(t);
+  let date, slot=slots.length===1?slots[0][0]:clock;
   const iso=t.match(/\b(20\d\d-\d\d-\d\d)\b/);
   const dm=t.match(/\b(\d{1,2})[\/.-](\d{1,2})(?:[\/.-](\d{4}))?\b/);
   const weekday=weeks.findIndex(r=>r.test(t));
@@ -84,12 +96,41 @@ export function schedule(t,now) {
   else if (/day after (?:tomorrow|tmrw)|\bparso+n?\b|परसों?|நாளை\s*மறுநாள்|மறுநாள்/i.test(t)) date=plus(base,2);
   else if (/\b(tomorrow|tom+or+ow|tmrw|tmr|tomoro|kal)\b|कल|நாளை/i.test(t)) date=plus(base,1);
   else if (/\b(today|tonight|aaj)\b|आज|இன்று/i.test(t)) date=base;
-  return {date,slot,ambiguous:slots.length>1 || /\b(?:today or tomorrow|tomorrow or|either|ya phir)\b/i.test(t)};
+  return {date,slot,clock:!!clock,ambiguous:slots.length>1 || (!!clock && clock!==slot)};
 }
 
-export function parseAddress(raw,asking) {
+// A negative clause excludes its slot. A later positive clause may reuse its day.
+// E.g. "kal subah nahi, shaam" means tomorrow evening, not an alternative list.
+export function schedule(t,now) {
+  const parse=s=>parseSchedule(s,now);
+  const split=t.split(/\s+(?:or|either|ya(?: phir)?|या|அல்லது)\s+/i);
+  if (split.length>1 && split.filter(s=>parse(s).date||parse(s).slot).length>1)
+    return {ambiguous:true};
+  const instead=t.match(/^(.+?)\s+(?:instead of|rather than)\s+(.+)$/i);
+  if (instead) return {...parse(instead[1]),correction:true};
+  const suffix=t.match(/^(.*?)\s+(?:nahi+n?|nai|नहीं|नही|வேண்டாம்|இல்லை)[,.\s।-]*(.*)$/i);
+  if (suffix) {
+    const old=parse(suffix[1]), replacement=parse(suffix[2]);
+    if (old.date||old.slot) {
+      if (!replacement.date && !replacement.slot) return {ambiguous:true};
+      return {...replacement,date:replacement.date||(old.slot?old.date:undefined),correction:true};
+    }
+  }
+  const prefix=t.match(/^(.*?)\b(?:not|don't|do not)\s+(?:come |deliver )?([^,;.]+)[,;.]\s*(.+)$/i);
+  if (prefix) {
+    const old=parse(prefix[2]), replacement=parse(prefix[1]+' '+prefix[3]);
+    if ((old.date||old.slot) && (replacement.date||replacement.slot))
+      return {...replacement,correction:true};
+  }
+  return parse(t);
+}
+
+const unit=/^((?:(?:flat|house|plot|apartment|apt|villa|door|shop|h\.?no|मकान|फ्लैट|வீட்டு எண்)\s*(?:no\.?|number|#)?\s*[:#-]?\s*)?)([a-z]*-?\d+[\w/-]*)\b/i;
+export function parseAddress(raw,asking,previous={}) {
   const result={};
-  let body=raw.replace(/\s+/g,' ').trim();
+  let body=raw.replace(/\s+/g,' ').trim()
+    .replace(/^(?:actually|correction|sorry|change it to|make it)\b[:, ]*/i,'')
+    .replace(/[.,\s-]+(?:everything else|(?:the )?rest|other details|baaki|baki)(?: is| stays| remains| sab)? (?:the )?(?:same|unchanged)(?: hai)?[.!]*$/i,'');
   const pin=body.match(/(?:\bpin(?:\s*code)?|पिन(?:कोड)?|பின்கோடு|அஞ்சல் குறியீடு)\s*(?:is|hai)?\s*[:#-]?\s*(\d{3,8})\b/i)
       ||body.match(/\b(\d{5,7})\b/);
   if (pin) {
@@ -106,7 +147,10 @@ export function parseAddress(raw,asking) {
     .replace(/^[\s,:-]+|[,\s.।-]+$/g,'').trim();
   const start=body.search(/\b(?:house|plot|flat|apartment|apt|villa|door|shop|h\.?no)\s*(?:no\.?|number|#)?\s*[:#-]?\s*[a-z-]*\d/i);
   if (start>0) body=body.slice(start);
-  if (body && /\d/.test(body) && !/\d{8}/.test(body)) result.line1=body;
+  const edited=body.match(unit), prior=previous.line1?.match(unit);
+  if (prior && edited && body===edited[0] && (edited[1] || asking==='line1')) {
+    result.line1=(prior[1]||edited[1])+edited[2]+previous.line1.slice(prior[0].length);
+  } else if (body && /\d/.test(body) && !/\d{8}/.test(body)) result.line1=body;
   else if (asking==='landmark' && !pin && !marker && body.length>1) result.landmark=body;
   return result;
 }

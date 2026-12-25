@@ -121,10 +121,11 @@ export class Desk {
     c.proposal={action,payload};
     c.asking=null;
     this.log(c,'Confirmation requested · '+action);
-    this.send(c,say(c,action,this.summary(c,c.proposal))+' '+say(c,'confirm'));
+    const limit=action==='reattempt' && c.draft.clock?say(c,'window')+' ':'';
+    this.send(c,limit+say(c,action,this.summary(c,c.proposal))+' '+say(c,'confirm'));
   }
   async address(c,raw) {
-    const got=n.parseAddress(raw,c.asking);
+    const got=n.parseAddress(raw,c.asking,c.draft);
     if (c.draft.line1 && c.asking==='street' && !got.line1 && !got.pincode && !got.landmark)
       got.line1=c.draft.line1+', '+raw;
     const draft={...c.draft,...got};
@@ -175,7 +176,10 @@ export class Desk {
       }
       if (c.state==='human' || c.state==='review') return;
       if (closed.has(c.state)) {
-        if (c.state==='resolved' && !n.affirmative(t) && /wrong|mistake|change|गलत|தவறு|galat|cancel/i.test(t))
+        const change=n.schedule(t,this.now());
+        if (c.state==='resolved' && !n.affirmative(t) && (change.date || change.slot ||
+            n.addressCue.test(t) || n.refuse.test(t) || n.help.test(t) ||
+            /wrong|mistake|change|instead|गलत|தவறு|galat|cancel/i.test(t)))
           this.handoff(c,'Customer disputed a verified action');
         return;
       }
@@ -198,23 +202,29 @@ export class Desk {
         this.log(c,'Commercial request declined');
         return this.send(c,say(c,'policy'));
       }
-      if (pending && n.negative.test(t) || n.negated.test(t)) {
+      const {date,slot,ambiguous,correction,clock}=n.schedule(t,this.now());
+      const cash=n.cash.test(t);
+      if (cash && !date && !slot && c.mode==='COD') {
+        c.draft={};c.asking=null;
+        this.log(c,'Customer prefers cash on delivery');
+        return this.send(c,say(c,'keepCash')+' '+say(c,'when')+' '+say(c,'slots'));
+      }
+      if ((pending && n.negative.test(t)) || (!correction && !cash && n.negated.test(t)) || n.unsure.test(t)) {
         c.draft={}; c.asking=null;
         return this.send(c,say(c,'redirect'));
       }
       if (/^(?:english|hindi|tamil|hinglish|हिंदी|हिन्दी|தமிழ்)$/i.test(t)) return this.send(c,opening(c));
-      const {date,slot,ambiguous}=n.schedule(t,this.now());
       if (n.offTopic.test(t) || ambiguous) return this.redirect(c);
       const intent=n.predict(t);
       if (intent==='handoff') return this.handoff(c,'Requested support');
-      const cancel=n.refuse.test(t) || (c.reason==='CUSTOMER_REFUSED' && n.negative.test(t));
-      const online=n.pay.test(t);
+      const cancel=(!correction && !cash && n.refuse.test(t)) || (c.reason==='CUSTOMER_REFUSED' && n.negative.test(t));
+      const online=!cash && n.pay.test(t);
       const address=n.addressCue.test(t);
       if ((cancel && (online||date||slot)) || (online && (address||date||slot))) return this.redirect(c);
       if (cancel || (intent==='rto' && !date && !slot)) {
         c.draft={}; return this.propose(c,'rto',{reason:'customer_refused'});
       }
-      if (online || (intent==='prepaid' && !date && !slot)) {
+      if (online || (!cash && intent==='prepaid' && !date && !slot)) {
         c.draft={}; return this.propose(c,'prepaid',{mode:'prepaid'});
       }
       if (address || intent==='address_update' || (!date && !slot &&
@@ -225,19 +235,20 @@ export class Desk {
       if (date || slot || intent==='reattempt' || n.affirmative(t) ||
           /\b(deliver|reschedule|chahiye|retry)\b|चाहिए|வேண்டும்/i.test(t)) {
         c.asking=null;
-        const draft={date:date||c.draft.date, slot:slot||c.draft.slot};
+        const draft={date:date||c.draft.date,slot:slot||c.draft.slot,clock:slot?clock:c.draft.clock};
         c.draft=draft;
         if (draft.date && !n.dates(this.now()).includes(draft.date)) return this.invalidDate(c);
         if (!draft.date || !draft.slot) {
           const key=draft.date?'slots':draft.slot?'day':'when';
           return this.send(c,say(c,key)+(key==='when'?' '+say(c,'slots'):''));
         }
-        return this.propose(c,'reattempt',{...draft,note:'Customer confirmed in Dellivery chat'});
+        return this.propose(c,'reattempt',{date:draft.date,slot:draft.slot,note:'Customer confirmed in Dellivery chat'});
       }
       this.redirect(c);
     });
   }
   redirect(c) {
+    c.draft={}; c.asking=null;
     c.outcome='redirect';
     c.misses=(c.misses||0)+1;
     if (c.misses>=3) return this.handoff(c,'Clarification limit reached');

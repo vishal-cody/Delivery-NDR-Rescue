@@ -1,4 +1,6 @@
 const phrases = {
+  keepCash:['Cash on delivery is still selected.', 'Payment cash on delivery hi rahega.', 'भुगतान डिलीवरी पर नकद ही रहेगा।', 'டெலிவரியின் போது பணமாகச் செலுத்தலாம்.'],
+  window:['I can request a time slot, but can’t guarantee the exact hour.', 'Slot chun sakte hain, exact time ki guarantee nahi hai.', 'हम समय का स्लॉट चुन सकते हैं। ठीक उसी घंटे की गारंटी नहीं है।','குறிப்பிட்ட நேரத்திற்கு உத்தரவாதம் இல்லை. நேரப் பகுதியை மட்டும் தேர்ந்தெடுக்கலாம்.'],
   hello:['Hi!','Namaste!','नमस्ते!','வணக்கம்!'],
   intro:['Dellivery here about your {brand} order.','Dellivery se aapke {brand} order ke liye message hai.','यह आपके {brand} ऑर्डर के बारे में Dellivery का संदेश है।','உங்கள் {brand} ஆர்டர் குறித்து Dellivery இன் செய்தி.'],
   CUSTOMER_NOT_REACHABLE:['We couldn’t reach you. When can we try again?', 'Aapse baat nahi ho paayi. Dobara kab aayein?', 'आपसे संपर्क नहीं हो पाया। दोबारा कब आएँ?', 'உங்களைத் தொடர்பு கொள்ள முடியவில்லை. மீண்டும் எப்போது வரலாம்?'],
