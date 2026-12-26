@@ -20,9 +20,9 @@ The brief puts first-attempt COD failures at 18%. That is distinct from the stat
 
 Poll the open feed, create one thread per tenant and NDR, and post to the web chat immediately. Confirm material changes in the thread. Offer today through day three in India, excluding Sundays, with morning, afternoon and evening slots. For address corrections require a house identifier, street or locality, landmark and serviceable PIN. Keep the existing city. Verify the saved fields before reporting success. A lost response must never create another courier run.
 
-Send one reminder after 60 minutes of silence, then route to the desk after another 60. Both timings are pilot assumptions. STOP immediately suppresses the contact across that tenant and calls the opt-out API. Acknowledge once according to the sample contract. Close abuse calmly. Never negotiate discounts, refunds or free delivery. Keep customer data inside the service and the authorised transport system.
+Send one reminder after 60 minutes of silence, then route to the desk after another 60. These timings are assumptions. A consented test call may replace the reminder. STOP suppresses the contact across that tenant and calls the opt-out API. Acknowledge once per the sample contract. Close abuse calmly. Never negotiate discounts, refunds or free delivery. Keep addresses and phone numbers out of logs and model prompts.
 
-**Excluded from five days.** Voice outreach, production WhatsApp delivery receipts, payment processing, intercity rerouting and automatic reversal of a committed booking. The sandbox has no documented undo action. Escalate a wrong booking to dispatch.
+**Excluded from five days.** Broad outbound calling, production WhatsApp delivery receipts, payment processing, intercity rerouting and automatic reversal of a committed booking. The sandbox has no documented undo action. Escalate a wrong booking to dispatch.
 
 ## Scorecard and safeguards
 

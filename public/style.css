@@ -1,4 +1,7 @@
 :root{font-family:Inter,"Segoe UI",Arial,sans-serif;color:#182239;background:#f5f7fb;font-size:14px;--ink:#182239;--muted:#63718a;--line:#e3e7f0;--accent:#5046dc;--tint:#eeefff;--green:#087a5e}
+.connection,.connecting #desk,.connecting #stats,.connecting #extra{display:none}
+.connecting .connection{display:flex;align-items:center;flex-wrap:wrap;gap:16px;padding:28px;margin-top:20px}
+.connection div{flex:1;min-width:180px}.connection p{color:var(--muted);margin-top:6px;line-height:1.5}
 *{box-sizing:border-box}body,h1,h2,p,ol,dl{margin:0}button,input,select{font:inherit;color:inherit}button,a{cursor:pointer;transition:background .15s,color .15s}a{text-decoration:none;color:var(--accent)}button,.bar a,.logo,.right,.between,.identity,.controls a,.symbol,.by,.entry,.metric,.proposal b,.chatbar,.search,.tick{display:flex;align-items:center}
 button{justify-content:center;border:1px solid #dce1eb;gap:7px;padding:9px 13px;border-radius:8px;background:white;white-space:nowrap;font-size:13px;font-weight:600}
 button:hover,.iconbtn:hover,.row:hover{background:#f4f5fc;color:var(--accent)}
@@ -165,7 +168,7 @@ label input:not([type=checkbox]),select{display:block;width:100%;border:1px soli
 .detailwhy{padding:9px 12px;margin-top:16px;background:#f5f6fa;border-radius:8px;font-size:12px}
 .detailwhy.rank3{background:#fff6e5}
 .detailwhy.rank4{background:#fff0ee}
-[data-action="reconcile"]{margin-top:10px;width:100%}
+[data-action="reconcile"],button.inspect{margin-top:10px;width:100%}
 .panels{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;width:100%;padding-bottom:30px}
 .panels article{min-width:0}
 .panels .between{gap:12px;flex-wrap:wrap}

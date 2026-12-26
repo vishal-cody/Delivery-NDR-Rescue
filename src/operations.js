@@ -46,6 +46,7 @@ export function audit(cases) {
 export function detail(c,now) {
   const {ticket,ndr,events,amount,mode,created,failed,proposal,messages,reviewReason}=c;
   return {...summary(c,now),ticket,ndr,events,amount,mode,created,failed,proposal,messages,reviewReason,
+    disputed:!!c.disputed,inspection:c.inspection,
     voice:voiceView(c),mayCall:c.state==='waiting'&&!c.replied&&!c.reminded&&!c.voice,
     operations:c.operations.map(receipt)};
 }
@@ -53,7 +54,7 @@ export function detail(c,now) {
 export function report(cases,now) {
   const s={total:cases.length,contacted:0,eligible:0,replied:0,rescued:0,returned:0,within:0,
     pending:0,sent:0,taken:0,review:0,overdue:0,blocked:0,modelCalls:0,voiceCalls:0,
-    disputes:0,languages:{},reasons:{},handoffs:{}};
+    disputes:0,disputedRescues:0,languages:{},reasons:{},handoffs:{}};
   const times=[];
   for (const c of cases) {
     const first=contact(c),t=triage(c,now);
@@ -75,6 +76,7 @@ export function report(cases,now) {
     if (c.reviewReason) s.handoffs[c.reviewReason]=(s.handoffs[c.reviewReason]||0)+1;
     const rescued=c.operations.some(o=>good.has(o.action) && o.phase==='verified');
     if (rescued) s.rescued++;
+    if (rescued && c.disputed) s.disputedRescues++;
     if (c.operations.some(o=>o.action==='rto' && o.phase==='verified')) s.returned++;
     if (c.operations.some(o=>o.phase!=='verified')) s.pending++;
     for (const [bucket,k] of [[s.languages,c.lang],[s.reasons,c.reason]]) {

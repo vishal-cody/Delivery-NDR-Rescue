@@ -55,7 +55,7 @@ function insights() {
       <div class="costtotal"><strong>${value==null?'—':'₹'+value.toFixed(2)}</strong><span class="badge ${value!=null&&value<10?'resolved':'review'}">Target under ₹10</span></div>
       <p>${example?'Illustrative estimate':'Configured rates'} · ₹${total.toFixed(2)} total · ${s.rescued} rescues</p>
       <dl>${lines.map(([k,n,p])=>`<dt>${k}</dt><dd>${n} × ₹${p||0}</dd>`).join('')}<dt>Fixed costs</dt><dd>₹${rates.fixed}</dd></dl>
-      <p class="note">Rescues count verified reattempts, address changes and prepaid requests. Measure actual deliveries and avoided returns from courier scans.</p>
+      <p class="note">Rescues count verified reattempts, address changes and prepaid requests. ${s.disputedRescues} of these actions have been disputed. Measure actual deliveries and avoided returns from courier scans.</p>
     </article>
     ${breakdown('By language',s.languages)}
     ${breakdown('By failure reason',s.reasons)}
@@ -107,7 +107,7 @@ function ledger() {
   return `<div class="panels">
     <article class="wide"><div class="between"><h2>Transport health</h2><span class="badge ${h.status==='Retrying'?'review':'resolved'}">${esc(h.status)}</span></div>
     ${tiles([['Request budget',m?m.used+' / '+m.capacity:'—',m?'Rolling minute':'Simulation'],['HTTP 429',m?.throttles??'—','Rate limits'],['Transport faults',m?.faults??'—','5xx or lost replies'],['Retries',m?.retries??retries,m?'Since process start':'Simulated writes']])}
-    <p>${demo?'Local simulator':h.last?'Last page received '+stamp(h.last)+' at '+time(h.last):'Waiting for first page'} · ${esc(h.storage||'Local')} · ${esc(h.provider||'local')} intent engine · ${esc(h.voice||'Chat reminders')}</p></article>
+    <p>${demo?'Local simulator':h.last?'Last page received '+stamp(h.last)+' at '+time(h.last):'Waiting for first page'} · ${esc(h.storage||'Local')} · ${esc(h.provider||'local')} intent engine · ${esc(h.voice||'Chat reminders')}${h.revision?' · Build '+esc(h.revision.slice(0,7)):''}</p></article>
     <article class="wide"><div class="between"><h2>Write history</h2><div class="seg">${[['all','All '+operations.length],['failed','Needs review '+pending.length],['retried','Retried'],['verified','Verified '+recent.length]].map(([value,title])=>
       `<button class="${filter===value?'chosen':''}" data-audit="${value}">${title}</button>`).join('')}</div></div>
       ${table(['Shipment','Action','Status','Receipt or slot','Retries','Key prefix','When · IST',''],rows.slice(0,shown).map(o=>[

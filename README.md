@@ -1,96 +1,82 @@
-# Relay · Dellivery delivery desk
+# Relay · Delivery NDR Rescue
 
-A multilingual NDR agent with a browser-based customer channel, an operator inbox and verified TMS writes. Designed for one five-day pilot. Requires **Node.js 22.13+** with built-in SQLite. Optional PostgreSQL, Gemini and Ollama support. See [hosted setup](docs/hosting.md).
+[Open the live desk](https://relay-ndr-pilot.onrender.com) · [Four-minute demo](docs/walkthrough.md) · [Discovery](docs/discovery.md) · [Verification](docs/verification.md) · [Manual Vercel setup](docs/vercel.md)
 
-**Start here** · [Discovery](docs/discovery.md) · [Verification](docs/verification.md) · [Sandbox contract](https://d2fx6o52qv8n2b.cloudfront.net/)
+Relay helps Dellivery’s NDR team resolve failed cash-on-delivery attempts before a courier returns the parcel. The customer can choose another delivery slot, fix an address, request a prepaid link or confirm a return in English, Hinglish, Hindi or Tamil. Operators can take over, inspect the exact instruction saved in the transport management system (TMS) and investigate disputed bookings.
 
-## Run the desk
+The release is on [`feature/rescue-pilot`](https://github.com/vishal-cody/Delivery-NDR-Rescue/tree/feature/rescue-pilot). The public desk opens a private simulation with 36 synthetic cases. It needs no login. Public rooms expire after 30 minutes of inactivity or a restart. The grading routes use the actual [TMS sandbox](https://d2fx6o52qv8n2b.cloudfront.net/) and the key supplied per tenant.
 
-```powershell
-npm.cmd ci --ignore-scripts
-npm.cmd start
-```
+## Try the hardest failure first
 
-Open [the desk](http://127.0.0.1:8787). Default mode uses 36 synthetic cases and a local transport simulator. Data persists between starts. For the complete pilot file, use a fresh data directory and set `DEMO_PACK` to the path of `ndr_events.jsonl` before starting. The data files belong outside the repo.
+1. Select **New simulation → Unreachable**. Enable **Lose the first write response** and **Fail the first verification read**. Open the private **Open chat** link.
+2. Choose an offered date, then an evening slot. Type `subah` to change it to morning. Check the read-back before confirming with `haan`. No instruction is sent before confirmation.
+3. Both simulated failures leave the case in review. **Recheck TMS** reads the saved instruction first. Inspect the single verified entry in **Write log**.
+4. Say `I wanted evening, not morning` after the booking. Use **Check status only** to see what dispatch has. A disputed booking goes to a person. The agent cannot create another run to correct it.
+5. In a new untouched case, **Try voice** plays the reminder flow with a keypad. **Eval lab** runs the official sample replay or 50 additional challenges. **Insights** separates verified actions from delivery outcomes and lets you edit unit costs.
 
-1. Choose **New simulation**, select an unreachable customer, enable **Lose the first write response**, then open the private **Open chat** link. Each link grants access to one case. Use synthetic data only.
-2. Send a day and slot, for example `kal shaam`. If Sunday is rejected, pick an offered ISO date and append `shaam`. Change to `subah` before confirming with `haan`. Inspect the proposal, retry and verified receipt in the timeline.
-3. Start an address case. Send `Flat 21, Garden Road, near Metro Gate, PIN 56003` then `560038`. Check that the street and landmark survived. Confirm or correct.
-4. **Take over** from the inbox, send a desk reply and verify that the agent stays quiet. **Release** clears any stale proposal. Send STOP from chat to suppress future messages. **Needs desk** includes uncertain writes. **Recheck TMS** reads the shipment first and uses the saved operation key if replay is needed.
+## Run locally
 
-## Tests
-
-```powershell
-npm.cmd test
-npm.cmd run eval -- ../sample_conversations.jsonl
-```
-
-Use `npm` on Linux or macOS. Run `npm ci --ignore-scripts` first. The automated tests include embedded PostgreSQL and require no live credentials. The sample harness needs the supplied v1.1 file. Never commit the customer pack. Run the sandbox check on a **fresh disposable tenant** only. It changes five shipments.
-
-```powershell
-$tenant = Invoke-RestMethod -Method Post -Uri 'https://d2fx6o52qv8n2b.cloudfront.net/v1/sandbox/tenants' -ContentType 'application/json' -Body '{"name":"relay-disposable"}'
-$env:TMS_API_KEY = $tenant.api_key
-$env:ALLOW_SANDBOX_WRITES = 'yes'
-npm.cmd run smoke
-```
-
-## Live sandbox and judging
-
-Use a separate data directory and sandbox key for the desk. Generate these secrets **once** and keep them in the deployment secret store. Reusing the same DATA_KEY is required to reopen a database. The .env example lists options. Node can load a local file via `node --env-file=.env src/server.js`.
-
-```powershell
-$env:OPS_TOKEN = node -e "console.log(require('node:crypto').randomBytes(24).toString('hex'))"
-$env:DATA_KEY = node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
-$env:DATA_DIR = 'data/live'
-$env:ENABLE_EVAL = 'true'
-$env:TMS_API_KEY = (Invoke-RestMethod -Method Post -Uri 'https://d2fx6o52qv8n2b.cloudfront.net/v1/sandbox/tenants' -ContentType 'application/json' -Body '{"name":"relay-desk"}').api_key
-npm.cmd start
-```
-
-Use the configured OPS_TOKEN in the desk sign-in dialog. With a TMS key the app polls open NDRs page by page and disables simulation controls. The key supplied by the grader always selects its own tenant. The operator view is scoped to the configured tenant. Grader tenants are isolated from it. The operator profile name helps coordinate handoffs within a trusted team sharing the desk token. It is not independent identity verification.
-
-The evaluator flag defaults to false. Set `ENABLE_EVAL=true` on the judging deployment. The two JSON POST routes use the real sandbox even if the desk is running the simulator.
-
-| Route | Request | Response |
-|---|---|---|
-| `/api/eval/conversations` | `{"awb":"<awb>","tms_api_key":"<key>"}` | `{"conversation_id":"<id>","messages":[{"text":"..."}]}` |
-| `/api/eval/conversations/{id}/messages` | `{"text":"kal shaam"}` | `{"messages":[{"text":"..."}]}` |
-
-Message requests await write and read-back attempts. An empty reply list is normal after opt-out or during manual control. The hooks are intentionally accessible without an ops token. Limit requests at the ingress, disable request-body logging, use a dedicated judging database and switch off the flag after evaluation.
-
-### Deploy
-
-Use a single always-on Node web service or build the included Dockerfile. Mount a persistent volume writable by the container's node user at `/data`. Host behind HTTPS with a request timeout long enough for 429 recovery. Set HOST to `0.0.0.0`, use the platform PORT, inject secrets and check `GET /healthz`. The health check means the process responds. Check the sync indicator separately. Do not use multiple replicas or ephemeral serverless functions. Processes hold per-contact locks and rate windows in memory.
+Use Node.js 22.13 or newer. The built-in SQLite driver can emit an experimental warning on Node 22.
 
 ```sh
-docker build -t relay-ndr .
-docker run --rm -p 127.0.0.1:8787:8787 --env-file .env -e HOST=0.0.0.0 -e DATA_DIR=/data -v relay-data:/data relay-ndr
+git clone --branch feature/rescue-pilot --single-branch https://github.com/vishal-cody/Delivery-NDR-Rescue.git
+cd Delivery-NDR-Rescue
+npm ci --ignore-scripts
+npm start
 ```
 
-## How it works
+Open [localhost](http://127.0.0.1:8787). On Windows use `npm.cmd` if PowerShell blocks npm scripts. Local mode uses a persistent SQLite simulator. Set `DEMO_PACK` to an external `ndr_events.jsonl` path and `DATA_DIR` to a fresh directory to open the full pilot cohort. Keep the raw pack, secrets, transcripts and databases out of Git.
+
+## Run checks
+
+```sh
+npm run build
+npm test
+npm run challenge
+npm run eval -- ../sample_conversations.jsonl
+npm run cohort -- ../ndr_events.jsonl
+```
+
+The build checks seven browser assets with no dependencies. The test suite exercises HTTP hooks, confirmation, rate limiting, failures after commit, privacy controls, multilingual turns, callbacks, isolation and embedded PostgreSQL. CI also restarts the production Docker image against PostgreSQL 16. The last two commands read files from the [v1.1 pilot archive](https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797841775583-dellivery_pack_v1.1.zip). The hosted lab checks the archive digest before extracting the sample conversations. See the [verification record](docs/verification.md) for evidence and limitations.
+
+## Evaluator contract
+
+The base URL is `https://relay-ndr-pilot.onrender.com`. The grading service has `ENABLE_EVAL=true`. This flag is off by default locally. Send JSON with `Content-Type: application/json`.
+
+| POST path | Body | Response |
+|---|---|---|
+| `/api/eval/conversations` | `{"awb":"<awb>","tms_api_key":"<sandbox key>"}` | `{"conversation_id":"<id>","messages":[{"text":"…"}]}` |
+| `/api/eval/conversations/{id}/messages` | `{"text":"kal shaam"}` | `{"messages":[{"text":"…"}]}` |
+
+The first request looks up the open NDR by AWB. The second waits for any write and verification attempts. A failed verification routes to review. An empty message array can mean the contact has opted out, the desk owns the thread or a duplicate confirmation required no response. Grader conversations stay separate from public rooms. Pass only disposable sandbox credentials to a deployment you control.
+
+## How the pilot works
 
 ```mermaid
 flowchart LR
-  A[TMS open NDR pages] --> B[Deduplicate by tenant and NDR]
-  B --> C[Agent and local intent model]
+  A[Open NDR pages or evaluator lookup] --> B[Deduplicate by tenant and NDR]
+  B --> C[Intent classifier and policy checks]
   C <--> D[Private web chat]
-  C --> E[Policy, PIN and date checks]
-  E --> F[Customer confirmation]
-  F --> G[Durable write intent]
-  G --> H[TMS idempotent POST]
-  H --> I[Shipment read-back]
-  I -->|match| J[Confirm and measure]
-  I -->|uncertain| K[Desk review]
-  C <--> K
-  K <--> D
+  C --> E[Confirmed instruction and durable key]
+  E --> F[TMS write and shipment read]
+  F --> G[Verified receipt or human review]
+  G --> H[Ops queue and timeline]
+  H --> D
+  C --> I[One reminder or consented test call]
+  I --> H
 ```
 
-- [Agent](src/agent.js) uses a local [character-trigram nearest-neighbour model](src/understand.js), explicit entity parsers and [reviewable replies](src/words.js). The classifier proposes topics. Only an explicit confirmation can authorize a business action. STOP bypasses confirmation and human mode. Customers receive one acknowledgment before suppression. No LLM prompts, third-party inference, access logs or transcript logging.
-- [Transport](src/tms.js) follows next_page, limits each tenant to 29 attempts per rolling minute with a lower ceiling of 20 for scans, honours Retry-After and retries transient errors with jitter. A scan restarts from page one 60 seconds after completion. A moving paginated feed can skip a row until the next scan. Every page is ingested immediately.
-- [Storage](src/store.js) seals case snapshots, transcripts, keys and pending operations with AES-GCM. Keyed hashes identify contacts. Phone numbers and original address lines are discarded at ingestion. Corrected addresses remain visible in sensitive chat history for authorised verification. Do not log request bodies, chat URLs or database keys. The generated local demo key is for development only.
-- [Rules](brands.json) vary tone, permitted actions and languages. Restart after editing. The restricted Trial brand illustrates denial without altering the supplied pilot brands. Reminder and subsequent handoff delays default to 60 minutes each and are configurable. The web channel records messages as posted, with no carrier delivery receipt.
-- [Metrics](src/server.js) count verified reattempt, address and prepaid requests as operational rescues. Verified returns count as resolved. Cost per rescue is `(outbound messages × MESSAGE_INR + cases taken over × TAKEOVER_INR + FIXED_INR) / verified rescues`. Supply costs for the same reporting period. Without configured rates, Insights labels its editable example using ₹0.30 per message and ₹12 per takeover as illustrative. A paid order, avoided return or incremental delivery requires downstream evidence.
+| Component | Behaviour |
+|---|---|
+| [Transport](src/tms.js) | Follows `next_page`. Limits each key to 29 attempts per rolling minute, with background work capped at 20. Retries transient failures with jitter, respects `Retry-After` and preserves the operation key. |
+| [Orchestrator](src/agent.js) | Serialises turns by contact, checks the India delivery calendar and PIN serviceability, replaces edited proposals and requires explicit confirmation. STOP blocks immediately. Abuse closes politely. |
+| [Language model](src/understand.js) | A local character-trigram classifier and multilingual parsers propose actions. Templates keep promises bounded. Optional [Gemini or Ollama suggestions](src/interpret.js) receive only approved vocabulary and cannot author a TMS write. |
+| [Privacy and recovery](src/store.js) | Encrypts stored case records and credentials. The operator desk retains the conversation for handling. Logs and model inputs exclude raw chats, phone numbers and addresses. PostgreSQL supports a single active writer. |
+| [Brand policy](brands.json) | Tone, language and action permissions have per-brand defaults and tenant-scoped edits in **Policies**. |
+| [Reporting](src/operations.js) | Rescue rate is verified reattempts, address changes or prepaid requests divided by contacted shipments. Returns count as resolved. Disputes stay visible. Costs include messages, desk time, model requests, voice attempts and fixed costs. |
 
-## Pilot limits
+## Hosting and limits
 
-The local model is small. It can misunderstand unseen paraphrases, mixed intentions or unusual addresses. A human reviews unclear cases. The simulator checks a small set of PIN prefixes while live mode checks the TMS. The web chat is a channel prototype. Voice calling, a production WhatsApp provider, dispatch reversal, individual operator authentication, automatic retention limits and final-mile outcomes are outside this build. Before real use add identity-backed roles, approved retention and deletion, monitoring and merchant escalation procedures.
+[Render and sandbox setup](docs/hosting.md) covers private polling, persistence, voice consent, provider options and external acceptance. [Vercel](docs/vercel.md) can serve only the frontend and forward API traffic to Render. The free Render service sleeps when idle. Wake it before a demo. Production reminders require always-on compute and durable storage.
+
+This pilot cannot prove a courier delivered a parcel or a payment settled. The web chat has no WhatsApp delivery receipt. Production use needs approved channels, identity-backed roles, a retention policy, bilingual review, dispatch escalation procedures and a controlled cohort with final courier scans. See the [AI use disclosure](AI_USAGE_LOG.md).

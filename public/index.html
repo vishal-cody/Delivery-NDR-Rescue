@@ -5,7 +5,7 @@
 <title>Relay · Delivery desk</title>
 <link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/style.css">
 </head>
-<body>
+<body class="connecting">
 <header><div class="wrap bar">
   <a href="#inbox" class="logo"><img src="/mark.svg" width="34" height="34" alt="">Relay</a>
   <nav><a href="#inbox" data-view="inbox"><span data-icon="inbox"></span>Inbox</a><a href="#insights" data-view="insights"><span data-icon="chart"></span>Insights</a><a href="#policies" data-view="policies"><span data-icon="shield"></span>Policies</a><a href="#ledger" data-view="ledger"><span data-icon="box"></span>Write log</a><a href="#lab" data-view="lab"><span data-icon="lab"></span>Eval lab</a></nav>
@@ -16,6 +16,12 @@
     <button class="primary" id="create" hidden><span data-icon="plus"></span>New simulation</button>
   </div>
   <section id="stats" class="stats"></section>
+  <section class="connection pane" role="status" aria-live="polite">
+    <img src="/mark.svg" alt="" width="36" height="36">
+    <div><h2 id="connectionTitle">Opening the delivery desk…</h2>
+      <p id="connectionNote">Connecting to the case queue.</p></div>
+    <a href="/healthz" target="_blank" rel="noopener">API status</a>
+  </section>
   <div id="desk" class="workspace">
     <aside class="queue pane">
       <div class="queuehead">

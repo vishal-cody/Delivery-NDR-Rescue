@@ -1,10 +1,10 @@
 # Verification record
 
-Local verification on 25 December 2026 with Node 22.17.0. No customer messages, API keys or addresses appear in this report.
+Checked on 25–26 December 2026 with Node 22.17.0. Results below distinguish live sandbox writes, local fault injection and regression checks. No customer messages, API keys or addresses appear in this report.
 
 ## Sandbox acceptance
 
-Ran `scripts/sandbox.js` against a fresh tenant through both HTTP evaluator routes. Each conversation used the TMS lookup by AWB. Each completed request was checked with another GET of the shipment and compared to the timeline length before the turn.
+On 25 December, `scripts/sandbox.js` ran against a fresh tenant through both HTTP evaluator routes. Each conversation used the TMS lookup by AWB. Each completed request was checked with another GET of the shipment and compared to the timeline length before the turn.
 
 | Route suffix | Last event read from TMS | New events |
 |---|---|---:|
@@ -15,6 +15,8 @@ Ran `scripts/sandbox.js` against a fresh tenant through both HTTP evaluator rout
 | opt-out | CUSTOMER_OPTED_OUT | 1 |
 
 The test adapter consumed and deliberately discarded the first successful reattempt response, then threw a transport error. The client retried with the same key. The server verified the requested date and slot and the independent read counted one new event. This injects the client-visible fault against a real committed sandbox write. It does not claim an outage occurred during that run.
+
+On 26 December, the external service repeatedly returned HTTP 500 for tenant creation and shipment writes. An existing disposable tenant still returned its open NDR page, shipment status and PIN coverage. The failed reattempt and address checks added zero timeline entries. They are excluded from the successful results above. The current [acceptance harness](../scripts/acceptance.js) runs the same five multilingual flows against either the live service or an [offline HTTP contract fixture](../test/acceptance.test.js). See [deployment checks](hosting.md) to repeat the live run.
 
 ## Offline replay
 
@@ -36,10 +38,13 @@ Total **300/300**, split into English 94, Hinglish 88, Hindi 69 and Tamil 49. Th
 
 ## Reliability and operator checks
 
-- Ingested the supplied 2,000 rows twice through one in-memory desk. Observed 2,000 distinct AWBs, 2,000 cases and 2,000 first messages.
+- `npm run cohort -- ../ndr_events.jsonl` ingested the supplied 2,000 rows twice through one in-memory desk. Observed 2,000 distinct AWBs, 2,000 cases and 2,000 first messages.
+- `npm run challenge` passed **50/50** developer-authored cases with 29 simulated writes and two invalid PINs rejected. These are additional regressions, separate from the 300 provided cases.
+- `npm test` passed **54/54** tests. The offline contract fixture sent six write requests for five instructions, including an identical retry, and recorded one event per instruction. The outage suite simulated successful reads during repeated write failures and verified recovery under the original key, including a suppressed STOP contact.
+- `npm run build` checked seven public browser assets. The configuration validated against the [Vercel schema](https://openapi.vercel.sh/vercel.json). Local tests exercised the rewrite paths, forwarded origin, chat ticket, bearer token and both evaluator POSTs. Vercel publication is a separate manual step.
 - `npm test` covers injected 429, 500 and transport errors, concurrency, restart after commit, mismatched read-back, language switches, opt-out during takeover, permission checks, address recovery, unsafe prompts, date policy, pagination, timer behaviour and both evaluator routes.
 - In the browser, took over a simulated case and verified the manual message appeared in the private customer chat. No live customer was contacted.
 
 ## What remains unproven
 
-No production rollout, conversion uplift, realised saving, successful payment or actual delivery is claimed. An opt-out whose remote write cannot be verified still blocks locally. A pending or mismatched action needs investigation. A courier-side correction requires dispatch involvement because the sandbox provides no documented undo endpoint.
+No production rollout, conversion uplift, realised saving, successful payment or actual delivery is claimed. Provider calls and optional model responses used test doubles. An opt-out whose remote write cannot be verified still blocks locally. A pending or mismatched action needs investigation. A courier-side correction requires dispatch involvement because the sandbox provides no documented undo endpoint.

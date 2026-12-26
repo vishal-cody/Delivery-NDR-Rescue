@@ -369,12 +369,20 @@ export class Desk {
     const opt=op.action==='opt_out';
     let snapshot,rejected=false;
     try {
-      if (recovering) snapshot=await tms.read(c.awb,trace);
-      if (!snapshot || !matches(op,snapshot)) {
+      if (recovering) {
+        snapshot=await tms.read(c.awb,trace);
+        if (snapshot?.awb!==c.awb) throw new Failure(409);
+      }
+      const conflict=recovering && !opt &&
+        (op.acknowledged || !this.rules(c).actions.includes(op.action) ||
+        ['REATTEMPT_SCHEDULED','RTO_CONFIRMED','DELIVERED'].includes(snapshot?.status));
+      if (conflict && !matches(op,snapshot)) trace('Read-back conflict · automatic replay blocked');
+      else if (!snapshot || !matches(op,snapshot)) {
         if (!opt && (this.stopped(c) || (op.action==='reattempt' && !n.dates(this.now()).includes(op.payload.date))))
           throw new Failure(409);
         try {
           await tms.write(c.awb,op,trace);
+          op.acknowledged=true;
           trace('TMS acknowledged write');
         } catch (err) {
           rejected=err.status>=400 && err.status<500;
@@ -393,19 +401,53 @@ export class Desk {
       if (!verified) trace('Opt-out sync requires review · local block active');
       return;
     }
-    if (!verified) return this.handoff(c,'Write needs reconciliation','uncertain');
+    if (!verified) {
+      if (this.stopped(c)) {
+        c.state='stopped';this.log(c,'Opt-out remains active · verify prior action');return;
+      }
+      return this.handoff(c,'Write needs reconciliation','uncertain');
+    }
     c.outcome=op.action;
     c.resolved=this.now();
     c.state=this.stopped(c)?'stopped':'resolved';
     this.send(c,say(c,'done_'+op.action,this.summary(c,op)));
   }
+  async inspect(id) {
+    // Read-only dispatch check. A disputed booking is never corrected by
+    // writing a second slot. The dispatcher owns any reversal.
+    return this.serial(id,async c=>{
+      const op=c.operations.findLast(o=>o.action!=='opt_out');
+      if (!op || c.state==='syncing') throw new Failure(409);
+      const at=this.now();
+      let s;
+      try {s=await this.client(c.tenant).read(c.awb,label=>this.log(c,label));}
+      catch {}
+      if (!s || s.awb!==c.awb) {
+        c.inspection={at,result:'unavailable'};
+        this.log(c,'Desk check · TMS unavailable');return;
+      }
+      const same=matches(op,s);
+      const status=['NDR','REATTEMPT_SCHEDULED','RTO_CONFIRMED','DELIVERED','ADDRESS_UPDATED']
+        .includes(s.status)?s.status:'Other';
+      c.inspection={at,result:same?'matched':'different',status};
+      const next=s.next_attempt;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(next?.date) && ['morning','afternoon','evening'].includes(next.slot))
+        Object.assign(c.inspection,{date:next.date,slot:next.slot});
+      this.log(c,same?'Desk check · matches saved request':'Desk check · TMS differs from request');
+      if (!same && op.phase==='verified' && !this.stopped(c) && s.status!=='DELIVERED') {
+        c.disputed=true;
+        if (c.state!=='human') this.handoff(c,'Dispatch discrepancy',null);
+      }
+    });
+  }
   async reconcile(id) {
     return this.serial(id,async c=>{
+      if (c.state==='human') throw new Failure(409);
       const op=c.operations.findLast(o=>o.phase==='unverified' || o.phase==='prepared');
       if (!op) throw new Failure(409);
       await this.store.flush();
       this.log(c,'Desk requested reconciliation');
-      if (op.action!=='opt_out') c.state='syncing';
+      if (op.action!=='opt_out' && !this.stopped(c)) c.state='syncing';
       await this.execute(c,op,true);
     });
   }
@@ -439,6 +481,7 @@ export class Desk {
   }
   async ops(id,command,owner,text) {
     if (command==='reconcile') return this.reconcile(id);
+    if (command==='inspect') return this.inspect(id);
     return this.serial(id,c=>{
       if (this.stopped(c) || c.state==='syncing') throw new Failure(409);
       if (command==='take' && (!c.owner || c.owner===owner)) {
@@ -453,7 +496,7 @@ export class Desk {
         return this.send(c,text,'ops');
       }
       if (command==='resume') {
-        c.owner=null; c.state=c.resolved?'resolved':c.operations.length?'review':c.replied?'active':'waiting';
+        c.owner=null; c.state=c.disputed?'review':c.resolved?'resolved':c.operations.length?'review':c.replied?'active':'waiting';
         this.log(c,'Desk released case');
         if (c.state==='active') this.send(c,say(c,'redirect'));
         return;

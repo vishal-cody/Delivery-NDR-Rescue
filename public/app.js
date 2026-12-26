@@ -47,8 +47,10 @@ function toast(text) {
   clearTimeout(toastTimer); toastTimer=setTimeout(()=>$('toast').hidden=true,4000);
 }
 async function api(path,data,retried=false) {
-  const res=await fetch('/api/'+path,{headers:{Authorization:'Bearer '+(sessionStorage.token||''),'Content-Type':'application/json'},
+  const res=await fetch('/api/'+path,{headers:{Authorization:'Bearer '+(sessionStorage.token||''),'Content-Type':'application/json','X-Relay-Client':'desk'},
     ...(data?{method:'POST',body:JSON.stringify(data)}:{})});
+  if (!res.headers.get('content-type')?.includes('application/json'))
+    throw new Error('The API is starting or temporarily unavailable. Please wait for the desk to reconnect.');
   const obj=await res.json();
   if (res.status===401 && obj.preview && path==='desk' && !retried) {
     const room=await api('preview',{});
@@ -76,6 +78,13 @@ function select(key,title,choices,all=false) {
   return `<label>${title}<select name="${key}">${all?'<option value="">Any</option>':''}${choices.map(v=>`<option value="${esc(v)}" ${filters[key]===v&&all?'selected':''}>${esc(label[v]||v)}</option>`).join('')}</select></label>`;
 }
 function account(login=false) {
+  if (location.hostname.endsWith('.vercel.app')) {
+    modal('Demo profile',`<p>Use the Render desk for operator access. This simulation is private to this session.</p><label>Operator name<input name="owner" required maxlength="50" value="${esc(name())}"></label>`,'Save',data=>{
+      sessionStorage.operator=data.owner;
+      $('account').textContent=name().slice(0,2).toUpperCase();refresh();
+    },()=>{sessionStorage.clear();location.reload();});
+    return;
+  }
   modal(login?'Sign in to the desk':'Desk profile',`${session?.preview?'<p>You are using a private simulation. It expires after 30 minutes of inactivity or a server restart. Enter an operator token to switch to the protected workspace.</p>':''}<label>Operator name<input name="owner" required maxlength="50" value="${esc(name())}"></label><label>Access token<input type="password" name="token" placeholder="${login?'Required':'Leave blank to keep current session'}"></label>`,'Continue',data=>{
     sessionStorage.operator=data.owner;
     if (data.token && data.token!==sessionStorage.token) {
@@ -224,7 +233,13 @@ function renderCase(c) {
     ${status?`<div class="proposal"><b>${icon('clock')}Awaiting confirmation</b><div>${label[status]}${payload.date?' · '+stamp(Date.parse(payload.date))+' · '+esc(payload.slot):''}</div></div>`:''}
     ${c.operations.map(o=>`<div class="proposal ${o.phase}"><b>${icon(o.phase==='verified'?'check':'clock')}${label[o.action]} · ${esc(o.phase)}</b>
       <div>${esc(o.date?o.date+' · '+o.slot:o.receipt||'TMS')} · ${o.key}</div></div>`).join('')}
-    ${check?'<button data-action="reconcile">Recheck TMS</button>':''}</section>
+    ${c.disputed?`<div class="proposal unverified"><b>Dispatch review</b>
+      <div>Check the saved slot and the customer's last confirmation. Ask dispatch to hold or correct the run. Record the response with the desk. A second booking is blocked.</div></div>`:''}
+    ${c.inspection?`<div class="proposal ${c.inspection.result==='matched'?'verified':'unverified'}">
+      <b>${esc(({matched:'Matches request',different:'Details changed',unavailable:'Check unavailable'})[c.inspection.result])} · ${time(c.inspection.at)}</b>
+      <div>${esc(c.inspection.status?.replaceAll('_',' ')||'Try again later')}${c.inspection.date?' · '+esc(c.inspection.date)+' · '+esc(c.inspection.slot):''}</div></div>`:''}
+    ${c.operations.some(o=>o.action!=='opt_out')?'<button class="inspect" data-action="inspect">Check status only</button>':''}
+    ${check&&!human?'<button data-action="reconcile">Recheck TMS</button>':''}</section>
     <section><h2>Activity timeline</h2><ol>${[...c.events].reverse().map(({at,label},i)=>`<li><span>${esc(label.replaceAll('_',' '))}</span><small title="${stamp(at)}">${time(at)}</small></li>`).join('')}</ol></section>`;
   $('details').scrollTop=scroll;
 }
@@ -288,11 +303,15 @@ async function load() {
   if (selected===id && !busy) {current=c;renderCase(c);}
 }
 let polling=false;
+setTimeout(()=>{
+  if (!session) $('connectionNote').textContent='The free Render server can take about a minute to wake up. Keep this tab open.';
+},3000);
 async function refresh() {
   if (polling || busy) return;
   polling=true;
   try {
     session=await api('desk');
+    document.body.classList.remove('connecting');
     $('sync').textContent=session.preview?'Private demo':session.demo?'Simulation':session.health.status;
     $('sync').className=session.demo?'demo':'';
     selected??=session.rows[0]?.id;
@@ -302,7 +321,13 @@ async function refresh() {
       $('feed').innerHTML='<div class="empty">Waiting for open NDRs from the transport system.</div>';
       $('details').innerHTML='<div class="empty">Select a shipment to see its timeline.</div>';
     }
-  } catch(err){$('sync').textContent='Offline';if (!$('modal').open) toast(err.message);}
+  } catch(err){
+    $('sync').textContent='Offline';
+    if (!session) {
+      $('connectionTitle').textContent='Waiting for the delivery desk';
+      $('connectionNote').textContent='Reconnecting automatically. '+err.message;
+    } else if (!$('modal').open) toast(err.message);
+  }
   finally {polling=false;}
 }
 window.onhashchange=()=>{if(current?.voice?.active) window.speechSynthesis?.cancel();view=location.hash.slice(1)||'inbox';page();window.scrollTo(0,0);refresh();};

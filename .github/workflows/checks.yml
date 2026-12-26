@@ -11,7 +11,7 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --ignore-scripts
-      - run: node --check public/app.js && node --check public/chat.js && node --check public/panels.js
+      - run: npm run build
       - run: npm test
       - run: docker build -t relay-ndr .
       - name: Run the image against PostgreSQL and verify a restart

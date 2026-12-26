@@ -55,6 +55,42 @@ test('eligibility, follow-up priority, ledger and disputed booking are distinct'
   assert.equal(records[0].key.length,10);
   assert.ok(!JSON.stringify(records).includes(c.ticket));
 });
+test('the dispatch check retains human ownership, is read only and excludes address fields',async t=>{
+  const {desk,c}=setup(t);
+  await desk.receive(c.id,'tomorrow morning');await desk.receive(c.id,'yes');
+  await desk.receive(c.id,'You got the time wrong');
+  await desk.ops(c.id,'take','Priya');
+  const tms=desk.client('demo'),count=c.messages.length;
+  let writes=0;tms.write=async()=>{writes++;};
+  await desk.ops(c.id,'inspect','Priya');
+  assert.equal(c.inspection.result,'matched');
+  tms.read=async()=>({awb:c.awb,status:'REATTEMPT_SCHEDULED',next_attempt:{
+    date:'2026-12-23',slot:'evening',note:'private note'},address:{line1:'Private street'}});
+  await desk.ops(c.id,'inspect','Priya');
+  assert.equal(c.inspection.result,'different');assert.equal(c.inspection.slot,'evening');
+  assert.doesNotMatch(JSON.stringify(c.inspection),/private/i);
+  assert.equal(c.messages.length,count);assert.equal(writes,0);
+  assert.equal(c.owner,'Priya');assert.equal(c.state,'human');
+  await desk.ops(c.id,'resume','Priya');
+  assert.equal(c.state,'review');
+  assert.equal(report([c],desk.now()).disputedRescues,1);
+});
+test('a different courier instruction blocks even a same-key replay after an uncertain write',async t=>{
+  const {desk,c}=setup(t);
+  const tms=desk.client('demo');
+  let writes=0;
+  tms.write=async()=>{writes++;throw new Error('no reply');};
+  tms.read=async()=>({awb:c.awb,status:'REATTEMPT_SCHEDULED',next_attempt:{date:'2026-12-23',slot:'evening'}});
+  await desk.receive(c.id,'tomorrow morning');await desk.receive(c.id,'yes');
+  assert.equal(c.state,'review');
+  await desk.reconcile(c.id);
+  assert.equal(writes,1);assert.equal(c.operations[0].phase,'unverified');
+  assert.ok(c.events.some(e=>e.label.includes('replay blocked')));
+  await desk.ops(c.id,'take','A');
+  await assert.rejects(()=>desk.reconcile(c.id),e=>e.status===409);
+  await desk.receive(c.id,'STOP');
+  assert.ok(desk.stopped(c));
+});
 test('transport counters count actual retries and contain no payloads or secrets',async()=>{
   let count=0;
   const tms=new Transport('not-logged',{sleep:async()=>{},request:async()=>{

@@ -15,6 +15,7 @@ import { Previews } from './preview.js';
 import { configuredCalls } from './voice.js';
 import { runSuite } from './lab/index.js';
 
+const revision=/^[0-9a-f]{40}$/i.test(process.env.RENDER_GIT_COMMIT||'')?process.env.RENDER_GIT_COMMIT.slice(0,12):undefined;
 const types={html:'text/html',js:'text/javascript',css:'text/css',svg:'image/svg+xml'};
 const assets=new Set(['index.html','app.js','panels.js','style.css','chat.html','chat.js','mark.svg']);
 const json='application/json';
@@ -51,6 +52,20 @@ async function body(req,form=false) {
 }
 import {summary,detail,report,audit} from './operations.js';
 const equal=(a,b)=>Buffer.byteLength(a)===Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a),Buffer.from(b));
+function checkDeskOrigin(req,simulation=false) {
+  const origin=req.headers.origin;
+  if (origin===undefined) return; // Service clients still need their bearer token.
+  let url;
+  try {url=new URL(origin);} catch {throw new Failure(403);}
+  if (url.origin!==origin || !['http:','https:'].includes(url.protocol)) throw new Failure(403);
+  if (url.host===req.headers.host) return;
+  // External rewrites can preserve the browser's Origin and replace Host. Only
+  // isolated, synthetic rooms use this path. Never trust X-Forwarded-Host for ops.
+  const site=req.headers['sec-fetch-site'];
+  if (simulation && /^https:\/\/[a-z0-9-]+\.vercel\.app$/.test(origin) &&
+      req.headers['x-relay-client']==='desk' && (!site||site==='same-origin')) return;
+  throw new Failure(403);
+}
 export function api(root,{token='',key:primaryKey='',evalOn=false,health:primaryHealth={},previews=false}={}) {
   const pool=previews&&token?new Previews():null;
   const server=http.createServer(async(req,res)=>{
@@ -61,7 +76,7 @@ export function api(root,{token='',key:primaryKey='',evalOn=false,health:primary
       const post=req.method==='POST';
       if (!post && assets.has(file))
         return send(res,200,readFileSync(new URL('../public/'+file,import.meta.url)),types[file.split('.').pop()]);
-      if (path==='/healthz') return send(res,root.store.available?200:503,{ok:root.store.available});
+      if (path==='/healthz') return send(res,root.store.available?200:503,{ok:root.store.available,revision});
       if (!root.store.available) throw new Failure(503);
       const voice=path.match(/^\/api\/voice\/([a-f0-9-]{36})\/([a-f0-9-]{36})\/(menu|status|key-[1-6])$/);
       if (post && voice) {
@@ -71,7 +86,7 @@ export function api(root,{token='',key:primaryKey='',evalOn=false,health:primary
       const b=await body(req);
       const auth=req.headers.authorization||'';
       if (post && path==='/api/preview' && pool) {
-        if (req.headers.origin && new URL(req.headers.origin).host!==req.headers.host) throw new Failure(403);
+        checkDeskOrigin(req,true);
         return send(res,200,{token:await pool.create()});
       }
       const evaluation=path.startsWith('/api/eval/');
@@ -110,7 +125,7 @@ export function api(root,{token='',key:primaryKey='',evalOn=false,health:primary
         throw new Failure(401);
       }
       if (!token && !/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host||'')) throw new Failure(403);
-      if (post && req.headers.origin && new URL(req.headers.origin).host!==req.headers.host) throw new Failure(403);
+      if (post) checkDeskOrigin(req,!!trial);
       if (post && path==='/api/lab/run') return send(res,200,await runSuite(b.suite));
       if (post && path==='/api/policies') {
         const saved=await desk.setPolicy(scope,string(b.brand,120),b.rule);
@@ -126,7 +141,7 @@ export function api(root,{token='',key:primaryKey='',evalOn=false,health:primary
         const stats=report(all,now);
         const transport=desk.clients.get(scope)?.metrics?.();
         return send(res,200,{stats,rows:all.map(c=>summary(c,now)).sort((a,b)=>b.updated-a.updated),
-          demo:!key,preview:!!trial,brands:desk.policies.list(scope,all),health:{...health,transport},dates:dates(now)});
+          demo:!key,preview:!!trial,brands:desk.policies.list(scope,all),health:{...health,transport,revision},dates:dates(now)});
       }
       if (!key && post && path==='/api/demo') {
         if (!reasons.includes(b.reason) || !languages.includes(b.lang)) throw new Failure(400);

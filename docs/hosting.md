@@ -1,27 +1,59 @@
-# Deployment checklist
+# Hosting and operations
 
-The feature branch is `feature/rescue-pilot`. The service, CI job and smoke tests work without changing the default branch.
+[Live desk](https://relay-ndr-pilot.onrender.com) · [Health](https://relay-ndr-pilot.onrender.com/healthz) · [Static frontend on Vercel](vercel.md) · [Configuration template](../.env.example)
 
-## Render judging preview
+## Render judging deployment
 
-1. Connect the public GitHub repository in the [Render dashboard](https://dashboard.render.com/blueprint/new). Choose **feature/rescue-pilot** for the Blueprint branch. Review `render.yaml` and check both resources show the free plan before provisioning. The web service and database must share a region.
-2. Keep the generated `STORAGE_SECRET` unchanged. It protects encrypted records and stable tenant and operation identifiers. Losing it makes the database unreadable. Use the generated `OPS_TOKEN` in the sign-in dialog and share it privately with reviewers. Never put these credentials in URLs, repository files or screenshots.
-3. The Blueprint enables the grading API. The operator console starts with synthetic cases. For the live feed set `TMS_API_KEY` to a separate sandbox tenant in the web service environment. Never use a grader's key as the desk credential.
-4. Verify `GET /healthz`, sign in, inspect the transport indicator and use the external acceptance test. A green health response alone does not validate the TMS. Check which branch and revision Render deployed.
-5. At the end of judging disable `ENABLE_EVAL`, revoke sandbox credentials as applicable, then follow the agreed retention policy for database removal. No provider secrets should be in build or access logs.
+The Singapore [Blueprint](../render.yaml) uses one free Docker web service and a free private PostgreSQL database on `feature/rescue-pilot`. `PUBLIC_DEMO=true` gives visitors separate synthetic rooms. `ENABLE_EVAL=true` enables the two exact grading POSTs with the grader's own sandbox key. Visitors do not need the operator token. The operator workspace and grading cases persist in PostgreSQL. Public simulations deliberately expire after 30 idle minutes or a restart.
 
-Render's [free service constraints](https://render.com/docs/free) include spin-down after inactivity and a limited database lifetime. A sleeping service cannot deliver a timed reminder while asleep. Timers check persisted deadlines at startup. Use one always-on replica with durable storage for a live pilot. Review the [Blueprint fields](https://render.com/docs/blueprint-spec) when changing plans. The example does not provision paid resources.
+- Check the service’s deployed commit against the branch after CI passes. [Render deploys](https://render.com/docs/deploys) require a connected Git provider for automatic updates. For a public Git URL, manually deploy the latest commit after checking that another deploy is not already running.
+- The [free tier](https://render.com/docs/free) sleeps after 15 minutes without traffic. The service checks persisted deadlines after waking. A sleeping instance cannot send a reminder on schedule. The free database has a limited lifetime. The current instance is scheduled to expire on **24 January 2027**. Plan a data migration or retire the demo before expiry. No paid resources are provisioned by this configuration.
+- A healthy `GET /healthz` verifies application readiness and exposes the short revision when available. Separately verify TMS reads and writes. For the protected desk, open the profile on the Render origin and use the private `OPS_TOKEN`. Use individual identities and role permissions before a real rollout.
+- To reproduce on a separate workspace, create a [Blueprint](https://dashboard.render.com/blueprint/new) from this branch. Confirm the [Blueprint settings](https://render.com/docs/blueprint-spec), database region, access controls and plan before creating resources. Never regenerate `STORAGE_SECRET` against an existing database.
 
-## Storage and recovery
+## Public check without live writes
 
-To verify a deployed revision, set `RELAY_TEST_ORIGIN` to its approved HTTPS origin without a trailing slash. Use a fresh disposable TMS tenant, set `ALLOW_SANDBOX_WRITES=yes` and run `npm run smoke`. This transmits that disposable credential only to the sandbox and your chosen deployment. Never point it at a third-party submission. This external mode verifies the five persisted results. The default local mode also injects a dropped HTTP response.
+```powershell
+$env:RELAY_TEST_ORIGIN = 'https://relay-ndr-pilot.onrender.com'
+npm.cmd run probe
+```
 
-With `DATABASE_URL` configured the app stores encrypted rows in PostgreSQL. A memory mirror supplies fast reads. Before a TMS operation, the write intent and stable operation key must be committed. Each incoming request finishes its state flush before returning. A restarted instance loads the persisted state, checks outstanding writes against the shipment and resumes with the same key when safe. A newer process fences out the older process's next flush, so this is a **single-writer** deployment. Keep database access on a private network or use authenticated TLS.
+This tests a synthetic room, both replay suites, an empty evaluator request, a simulated voice decision, a lost response, a failed verification, a read-only dispatch check and a private chat. It does not prove the upstream sandbox is accepting writes.
 
-For a durable Docker host, mount a volume at `/data` and use a fixed 32-byte hex `DATA_KEY`. The same setting works for PostgreSQL. The Render path accepts a high-entropy generated `STORAGE_SECRET` instead. Retain the original key when migrating or restoring data. Changing the key breaks access to older records.
+## Acceptance with actual sandbox writes
 
-## Optional intent model
+Only use a disposable pilot tenant. The following command changes five previously untouched mock shipments through the deployed HTTP hooks. Never point it at an untrusted URL. If the sandbox cannot provision a key, stop and retry later. Do not put the key in source, logs, screenshots or shell history.
 
-Set `AI_PROVIDER=gemini`, `AI_MODEL` to a supported GenerateContent model and `GEMINI_API_KEY` only in the host secret manager. Alternatively set `AI_PROVIDER=ollama` and `AI_MODEL` to a locally installed chat model on the same machine. The Ollama endpoint is restricted to loopback. Default `AI_PROVIDER=local` uses no model service. Example API contracts are documented by [Google](https://ai.google.dev/gemini-api/docs/generate-content/structured-output) and [Ollama](https://docs.ollama.com/api/chat).
+```powershell
+$ErrorActionPreference = 'Stop'
+$base = 'https://d2fx6o52qv8n2b.cloudfront.net'
+$tenant = Invoke-RestMethod -Method Post -Uri "$base/v1/sandbox/tenants" -ContentType 'application/json' -Body '{"name":"relay-disposable"}'
+if (!$tenant.api_key) { throw 'Sandbox provisioning failed' }
+$env:TMS_API_KEY = $tenant.api_key
+$env:ALLOW_SANDBOX_WRITES = 'yes'
+$env:RELAY_TEST_ORIGIN = 'https://relay-ndr-pilot.onrender.com'
+try { npm.cmd run smoke } finally {
+  Remove-Item Env:ALLOW_SANDBOX_WRITES,Env:TMS_API_KEY,Env:RELAY_TEST_ORIGIN -ErrorAction SilentlyContinue
+  Remove-Variable tenant
+}
+```
 
-The model handles ambiguous, low-confidence turns. Recognized requests, confirmations, STOP, address edits, digits and common PII cues never need the model. It sees a closed vocabulary of delivery words, the language code and a fixed instruction. Unknown words are omitted. Invalid output, errors and timeouts lead to local clarification. The provider can suggest a topic or time window only. It has no write tools or authority to confirm. For privacy review, check `src/interpret.js` and `test/model.test.js` before adding vocabulary.
+Omit `RELAY_TEST_ORIGIN` in a fresh shell to run both routes on loopback. Local acceptance additionally discards the first successful reattempt response. The script compares each TMS timeline with a read before confirmation. It checks the exact date and slot, invalid and corrected PINs, address fields, payment request, return and opt-out. It can cross the sandbox's one-minute rate window. Treat timeouts or an unverified receipt as unresolved and inspect the same operation before another attempt.
+
+## Private polling and recovery
+
+1. Set `TMS_API_KEY` to a dedicated sandbox tenant for the private desk. This enables paginated polling and hides simulation controls in that workspace. Public rooms remain synthetic. Never use a grader key for polling.
+2. Keep the generated `STORAGE_SECRET`, `OPS_TOKEN` and `DATABASE_URL` on the server. A separate local deployment can use a fixed 32-byte hex `DATA_KEY` instead of `STORAGE_SECRET`. Keys must remain stable across restarts. A new key cannot open earlier data.
+3. With `DATABASE_URL` the app stores encrypted records in PostgreSQL with an in-memory SQLite mirror. The durable write intent is flushed before calling the TMS. A new process fences older writers. Use one replica and private database networking or verified TLS. For SQLite on a separate Docker host, use a persistent volume at `/data` writable by the container’s node user.
+4. In **Write log**, investigate unresolved actions. **Check status only** reads the saved fields. **Recheck TMS** reads first and can replay a pending request under its original key when safe. An acknowledged conflicting action or disputed slot needs dispatch review. STOP keeps blocking locally during a transport outage.
+5. Before production add an ingress request budget and authentication appropriate to the channel. Disable body and credential logging. Treat chat links and opaque evaluator IDs as private. At judging close disable `ENABLE_EVAL` and `PUBLIC_DEMO`, retire test credentials and apply the agreed retention schedule.
+
+## Optional model
+
+The default classifier runs locally. In a separately configured desk use `AI_PROVIDER=gemini` with `AI_MODEL` and `GEMINI_API_KEY`, or `AI_PROVIDER=ollama` with `AI_MODEL` on the same host. Only approved vocabulary can reach a provider. Sensitive inputs bypass it. Untrusted output is restricted to an intent and optional slot. Invalid, unavailable or over-budget responses fall back to clarification. Mocked integration tests cover these paths. No hosted model key is needed for the public demo.
+
+## Optional voice reminder
+
+The public **Try voice** keypad and transcript run locally. Playback depends on the language voices installed in the browser. The real Twilio adapter is disabled by default. Use a separate authenticated polling tenant with consented test devices only. Set `VOICE_ENABLED=true`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM`, `PUBLIC_ORIGIN` to the direct HTTPS service origin and `VOICE_CONSENTS` in the server secret store. The consent map is keyed by AWB with `to` in E.164 format, a future ISO `validUntil` and a `consentId`. No number is sourced from a shipment.
+
+Between 09:00 and 19:00 India time a qualifying call replaces the single chat reminder. Recordings and automatic redial are disabled. The callback validates the provider signature, call and interaction step. A choice needs confirmation. Takeover, STOP or an incoming chat ends the active voice flow. The grading tenant and public rooms cannot trigger provider calls.
