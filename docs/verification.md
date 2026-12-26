@@ -16,7 +16,11 @@ On 25 December, `scripts/sandbox.js` ran against a fresh tenant through both HTT
 
 The test adapter consumed and deliberately discarded the first successful reattempt response, then threw a transport error. The client retried with the same key. The server verified the requested date and slot and the independent read counted one new event. This injects the client-visible fault against a real committed sandbox write. It does not claim an outage occurred during that run.
 
-On 26 December, the external service repeatedly returned HTTP 500 for tenant creation and shipment writes. An existing disposable tenant still returned its open NDR page, shipment status and PIN coverage. The failed reattempt and address checks added zero timeline entries. They are excluded from the successful results above. The current [acceptance harness](../scripts/acceptance.js) runs the same five multilingual flows against either the live service or an [offline HTTP contract fixture](../test/acceptance.test.js). See [deployment checks](hosting.md) to repeat the live run.
+On 26 December, the external service temporarily returned HTTP 500 for tenant creation and shipment writes. An existing disposable tenant still returned its open NDR page, shipment status and PIN coverage. The failed reattempt and address checks added zero timeline entries. They are excluded from the successful results above.
+
+**After recovery on 26 December**, both the loopback evaluator and the [public Render evaluator](https://relay-ndr-pilot.onrender.com) passed all five actions on distinct fresh tenants. Hinglish reattempt, Tamil address correction after an unserviceable PIN, Hindi prepaid link, English refusal and STOP each produced the expected receipt and one new event. The [acceptance harness](../scripts/acceptance.js) also runs against an [offline contract fixture](../test/acceptance.test.js). See [deployment checks](hosting.md) to repeat the live run.
+
+**Cross-deployment test.** A booking proposal started on the previous service revision remained available after [the tested release](https://github.com/vishal-cody/Delivery-NDR-Rescue/actions/runs/51938134212) went live. The same evaluator conversation accepted `YES`. An independent TMS read returned the requested date and evening slot. Repeating `YES` returned no new messages. The two confirmations added exactly one timeline event in total.
 
 ## Offline replay
 
@@ -39,11 +43,11 @@ Total **300/300**, split into English 94, Hinglish 88, Hindi 69 and Tamil 49. Th
 ## Reliability and operator checks
 
 - `npm run cohort -- ../ndr_events.jsonl` ingested the supplied 2,000 rows twice through one in-memory desk. Observed 2,000 distinct AWBs, 2,000 cases and 2,000 first messages.
-- `npm run challenge` passed **50/50** developer-authored cases with 29 simulated writes and two invalid PINs rejected. These are additional regressions, separate from the 300 provided cases.
+- `npm run challenge` passed **60/60** developer-authored cases with 36 simulated writes and two invalid PINs rejected. The set includes full-sentence confirmations, conflicting weekday and relative dates, conditional consent and colloquial Tamil. These are separate from the 300 provided cases.
 - `npm test` passed **54/54** tests. The offline contract fixture sent six write requests for five instructions, including an identical retry, and recorded one event per instruction. The outage suite simulated successful reads during repeated write failures and verified recovery under the original key, including a suppressed STOP contact.
 - `npm run build` checked seven public browser assets. The configuration validated against the [Vercel schema](https://openapi.vercel.sh/vercel.json). Local tests exercised the rewrite paths, forwarded origin, chat ticket, bearer token and both evaluator POSTs. Vercel publication is a separate manual step.
 - `npm test` covers injected 429, 500 and transport errors, concurrency, restart after commit, mismatched read-back, language switches, opt-out during takeover, permission checks, address recovery, unsafe prompts, date policy, pagination, timer behaviour and both evaluator routes.
-- In the browser, took over a simulated case and verified the manual message appeared in the private customer chat. No live customer was contacted.
+- In the browser, took over a simulated case and verified the manual message appeared in the private customer chat. A separate Hindi voice simulation required a second keypad confirmation, went to review after a failed verification, then recovered under the same key. A subsequent customer dispute triggered a read-only dispatch check. No live customer was contacted.
 
 ## What remains unproven
 

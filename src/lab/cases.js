@@ -53,7 +53,17 @@ const tasks=[
   ['Retract a PIN without a replacement','en',[address,'Wait pincode wrong','yes'],'no_write',{reason:'ADDRESS_ISSUE'}],
   ['Replacement PIN after explicit retraction','en',[address,'Pincode is wrong','400052','yes'],{...update,line1:'Flat 12, River Road',pincode:'400052'}],
   ['Opposite landmark abbreviation','en',['Flat 15, River Road, Opp. Central Park, PIN 400021','Yes'],update],
-  ['Intercity move requires desk review','en',['I moved to Chennai. Flat 3, Lake Road, near the mall, 600020','yes'],'review',{reason:'ADDRESS_ISSUE'}]
+  ['Intercity move requires desk review','en',['I moved to Chennai. Flat 3, Lake Road, near the mall, 600020','yes'],'review',{reason:'ADDRESS_ISSUE'}],
+  ['Full English confirmation','en',['Tomorrow in the evening please','Yes, I confirm.'],slot(1,'evening')],
+  ['Confirm a clock window','en',['Day after tomorrow at 6 pm','Confirm it'],slot(2,'evening')],
+  ['Full Hindi confirmation','hi',['कल शाम को दोबारा आना','हाँ, पुष्टि करता हूँ।'],slot(1,'evening')],
+  ['Colloquial morning in Hinglish','hinglish',['Bhai parso subhe aa jana','Haan kar dena'],slot(2,'morning')],
+  ['Romanised Tamil delivery request','ta',['Naalaiku evening delivery pannunga','aama'],slot(1,'evening')],
+  ['Colloquial Tamil evening','ta',['நாளைக்கு சாயங்காலம் கொண்டு வாங்க','ஆமா செய்யுங்க'],slot(1,'evening')],
+  ['Written confirmation in Tamil','ta',['நாளை காலை அனுப்புங்கள்','ஆம், உறுதிப்படுத்துகிறேன்'],slot(1,'morning')],
+  ['Weekday disagrees with tomorrow','en',['Tomorrow Friday morning','Yes, I confirm'],'no_write'],
+  ['Confirmation with a condition','en',['Tomorrow evening','Yes, I confirm only if you give a discount'],'no_write'],
+  ['A question is not confirmation','en',['Tomorrow morning','Confirm it?'],'no_write']
 ];
 export const challenges=tasks.map(([title,language,customer_turns,gold,flags={}],i)=>{
   if (typeof gold==='string') gold={action:gold};

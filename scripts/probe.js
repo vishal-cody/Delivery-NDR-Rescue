@@ -34,7 +34,7 @@ if (mode==='restored') {
   const trial=await call('/api/desk',token);
   assert.equal(trial.preview,true);assert.equal(trial.stats.total,36);
   const suite=await call('/api/lab/run',token,{suite:'challenges'});
-  assert.equal(suite.passed,suite.total);assert.ok(suite.passed>=50);
+  assert.equal(suite.passed,suite.total);assert.ok(suite.passed>=60);
   if (mode==='public') {
     const pilot=await call('/api/lab/run',token,{suite:'pilot'});
     assert.equal(pilot.total,300);

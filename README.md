@@ -12,7 +12,7 @@ The release is on [`feature/rescue-pilot`](https://github.com/vishal-cody/Delive
 2. Choose an offered date, then an evening slot. Type `subah` to change it to morning. Check the read-back before confirming with `haan`. No instruction is sent before confirmation.
 3. Both simulated failures leave the case in review. **Recheck TMS** reads the saved instruction first. Inspect the single verified entry in **Write log**.
 4. Say `I wanted evening, not morning` after the booking. Use **Check status only** to see what dispatch has. A disputed booking goes to a person. The agent cannot create another run to correct it.
-5. In a new untouched case, **Try voice** plays the reminder flow with a keypad. **Eval lab** runs the official sample replay or 50 additional challenges. **Insights** separates verified actions from delivery outcomes and lets you edit unit costs.
+5. In a new untouched case, **Try voice** plays the reminder flow with a keypad. **Eval lab** runs the official sample replay or 60 additional challenges. **Insights** separates verified actions from delivery outcomes and lets you edit unit costs.
 
 ## Run locally
 

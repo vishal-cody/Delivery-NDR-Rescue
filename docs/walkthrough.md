@@ -26,7 +26,7 @@ Choose **Try voice** on an untouched unreachable simulation. Play the prompt or 
 
 ## 3:15–4:00 · Ask for the pilot
 
-Open **Eval lab** and run 50 additional checks. The supplied replay passed all 300 cases, including 11 invalid PINs. There were 130 distinct customer-turn sequences. Describe this as regression evidence. Open **Insights** and edit the cost assumptions. Ask Ritu for a supervised two-brand pilot, a dispatch contact who can correct a booking and final delivery scans.
+Open **Eval lab** and run 60 additional checks. The supplied replay passed all 300 cases, including 11 invalid PINs. There were 130 distinct customer-turn sequences. Describe this as regression evidence. Open **Insights** and edit the cost assumptions. Ask Ritu for a supervised two-brand pilot, a dispatch contact who can correct a booking and final delivery scans.
 
 ## If Ritu asks about a wrong reschedule
 

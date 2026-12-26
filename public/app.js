@@ -228,7 +228,7 @@ function renderCase(c) {
   $('details').innerHTML=`<section><div class="between"><h2>Shipment</h2>${badge(c)}</div>
     <dl>${[['Reason',label[c.reason]],['City',c.city],['Payment',c.mode+' · ₹'+Number(c.amount).toLocaleString('en-IN')],['Attempt',c.attempt+' · '+stamp(c.failed)+', '+time(c.failed)],
       ['First contact',duration(c.reach)],...(c.dispatchAt?[['Dispatch',stamp(c.dispatchAt)+' · '+time(c.dispatchAt)]]:[])].map(([k,v])=>`<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}${c.due?`<dt>2h target</dt><dd id="countdown">${clock}</dd>`:''}</dl>
-    ${c.priority>=2?`<div class="why detailwhy rank${c.priority}">${esc(c.why)}</div>`:''}
+    ${c.priority>=2 && !(status&&c.why==='Awaiting confirmation')?`<div class="why detailwhy rank${c.priority}">${esc(c.why)}</div>`:''}
     ${c.voice?`<div class="voicestate">${icon('phone')}${c.voice.mode==='demo'?'Simulator':'Call'} · ${esc(({menu:'Choosing action',confirm:'Confirming',ended:'Call ended',queued:'Request received',stop:'Opted out',desk:'Sent to desk'})[c.voice.stage])}</div>`:''}
     ${status?`<div class="proposal"><b>${icon('clock')}Awaiting confirmation</b><div>${label[status]}${payload.date?' · '+stamp(Date.parse(payload.date))+' · '+esc(payload.slot):''}</div></div>`:''}
     ${c.operations.map(o=>`<div class="proposal ${o.phase}"><b>${icon(o.phase==='verified'?'check':'clock')}${label[o.action]} · ${esc(o.phase)}</b>

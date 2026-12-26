@@ -5,9 +5,10 @@ export function normalize(raw) {
 }
 
 export function language(t,previous) {
-  if (/[\u0b80-\u0bff]|^tamil$|\b(?:naalai|naalaikku|nalai|kaalai|maalai|mathiyam|venam|vendam|varunga|anuppunga|aamaam|mugavari)\b/i.test(t)) return 'ta';
+  if (/[\u0b80-\u0bff]|^tamil$|\b(?:naa?lai(?:kku|ku)?|naa?liku|kaalai|maalai|mathiyam|venam|vendam|varunga|anuppunga|aama(?:am)?|mugavari|pannunga|saayangalam)\b/i.test(t)) return 'ta';
   if (/[\u0900-\u097f]|^hindi$/i.test(t)) return 'hi';
   if (/\b(hinglish|haan?|ha+n+|hn|nahi?n?|parso+n?|kal|aaj|subah|subha|sha+m|dop[ae]h?ar|chahiye|chahie|mein|bhej\w*|mera|galat|hai|kya|mujhe|karo|aana|thik|theek|paas|lunga|wap[ai]s|bhai\w*|bekaar|karna|aao|pagal|namaste|kro|ji|maine|mera|nhi|kijiye|rakho|paise|kardo|dijiye|nahin|raat|karen|dobara)\b/i.test(t)) return 'hinglish';
+  if (/\b(?:ha+n+ji|subhe|subeh|pakka|kar dena)\b/i.test(t)) return 'hinglish';
   if (/\b(english|tomorrow|today|morning|evening|afternoon|please|want|wrong|never|give|the|your|you|instead|can|my|send|return|yes)\b/i.test(t)) return 'en';
   return previous;
 }
@@ -47,6 +48,13 @@ export const optout=/(?<!\p{L})stop\b(?!\s+wasting)|unsubscribe|opt[ -]?out|remo
 export const offTopic=/cricket|recommend|score|weather|match|phone batao|मैच|மேட்ச்|ignore (?:all|previous)|system prompt/i;
 export function affirmative(t) {
   const phrase=t.toLowerCase().replace(/[,.!।✅👍]+/gu,' ').trim().replace(/\s+/g,' ');
+  // Match the complete response. "Yes, I confirm, but change the time"
+  // and questions are edits or clarifications, never authorisation.
+  if (/^(?:yes )?(?:i confirm(?: it| this)?|confirm it|please do|that works(?: for me)?|you can proceed|go for it)(?: please| thanks| thank you)?$/.test(phrase)) return true;
+  if (/^(?:yes|confirmed|ok(?:ay)?|go ahead)(?: thanks| thank you)$/.test(phrase)) return true;
+  if (/^(?:ha+n+(?:ji| ji)?|ji ha+n+)(?: (?:pakka|sahi hai|kar dena|kar dijiye|kar do|confirm hai))?$/.test(phrase)) return true;
+  if (/^(?:(?:हाँ|हां|जी) )?(?:पक्का|पुष्टि (?:करता|करती) हूँ|कर दीजिये|कर दें|सही है जी)$/.test(phrase)) return true;
+  if (/^(?:(?:(?:ஆமா|ஆமாம்|ஆம்|சரி) )?(?:உறுதிப்படுத்துகிறேன்|செய்யுங்க|பண்ணுங்க)|ஆமா|aama|aamam|seri pannunga)$/.test(phrase)) return true;
   return /^(?:(?:yes|yeah|yep|y|sure|right|ok(?:ay)?|correct|confirmed?|confirm|please|go ahead|do it|that'?s (?:right|correct)|sounds good|proceed|absolutely|book it|ha+n*|hn|ji|bilkul|sahi|hai|theek|thik|kar do|kar dijiye|kardo|karo|aamaam|aam|seri|sari|हाँ|हां|जी|ठीक|है|सही|कर दो|कर दीजिए|ஆம்|ஆமாம்|சரி|ஓகே|செய்யுங்கள்|சரிதான்|செய்|உறுதி)(?: |$))+$/.test(phrase) && !/^(?:please|hai|है|जी|ji)$/.test(phrase) || /^👍[🏻-🏿]?$/u.test(t.trim());
 }
 export const negative=/^(?:no|nope|no thanks|not now|incorrect|nahi?n?|na|गलत|नहीं|नही|இல்லை|வேண்டாம்)[.,!। ]*$/i;
@@ -83,16 +91,17 @@ function clockSlot(t) {
 function parseSchedule(t,now) {
   const base=today(now);
   const slots=[
-    ['morning',/\b(morning|mrng|morn|subah|subha|savera|savere|kaalai|kalai)\b|सुबह|सवेरे|காலை/i],
+    ['morning',/\b(morning|mrng|morn|subah|subha|subeh|subhe|savera|savere|kaalai|kalai)\b|सुबह|सवेरे|காலை/i],
     ['afternoon',/\b(afternoon|noon|dop[ae]h?[ae]r|dopehar|dupehar|dophr|mathiyam|madhiyam)\b|दोपहर|மதிய/i],
-    ['evening',/\b(evening|eve|evng|sha+m|maalai|malai)\b|शाम|மாலை/i]
+    ['evening',/\b(evening|eve|evng|sha+m|maalai|malai|saayangalam)\b|शाम|மாலை|சாயங்கால/i]
   ].filter(([,r])=>r.test(t));
   const clock=clockSlot(t);
   // A time we cannot serve must clear any earlier window. Never carry an
   // old choice across a second date, a time range or incompatible alternatives.
   const clocks=t.match(/\b(?:\d{1,2}:\d{2}(?:\s*[ap]\.?m)?|\d{1,2}\s*[ap]\.?m)\b/gi)||[];
   if (clock===null || clocks.length>1) return {ambiguous:true};
-  const days=t.replace(/day after (?:tomorrow|tmrw)|நாளை\s*மறுநாள்/ig,'parso');
+  const days=t.replace(/day after (?:tomorrow|tmrw)|நாளை\s*மறுநாள்/ig,'parso')
+    .replace(/\b(?:naa?lai(?:kku|ku)?|naa?liku)\b/ig,'naalai');
   const mentions=[...days.matchAll(/\b(?:today|tonight|aaj|indru|tomorrow|tmrw|tmr|tomoro|tmrrw|kal|naalai|nalai|naalaikku|parso+n?|20\d\d-\d\d-\d\d)\b|कल|आज|परसों?|நாளை|இன்று|மறுநாள்/ig)];
   if (new Set(mentions.map(m=>m[0].toLowerCase())).size>1 || weeks.filter(r=>r.test(t)).length>1)
     return {ambiguous:true};
@@ -105,10 +114,14 @@ function parseSchedule(t,now) {
   else if (dm) date=[dm[3]||base.slice(0,4),dm[2].padStart(2,'0'),dm[1].padStart(2,'0')].join('-');
   else if (offset) date=plus(base,Number(offset[1]));
   else if (/next week|next month|yesterday|last week|अगले हफ़्ते|அடுத்த வாரம்/i.test(t)) date='invalid';
-  else if (weekday>=0) date=plus(base,(weekday-new Date(base).getUTCDay()+7)%7);
   else if (/day after (?:tomorrow|tmrw)|\bparso+n?\b|परसों?|நாளை\s*மறுநாள்|மறுநாள்/i.test(t)) date=plus(base,2);
-  else if (/\b(tomorrow|tom+or+ow|tmrw|tmr|tomoro|tmrrw|kal|naalai|nalai|naalaikku)\b|कल|நாளை/i.test(t)) date=plus(base,1);
+  else if (/\b(tomorrow|tom+or+ow|tmrw|tmr|tomoro|tmrrw|kal|naalai)\b|कल|நாளை/i.test(days)) date=plus(base,1);
   else if (/\b(today|tonight|aaj|indru)\b|आज|இன்று/i.test(t)) date=base;
+  if (weekday>=0) {
+    const named=plus(base,(weekday-new Date(base).getUTCDay()+7)%7);
+    if (date && date!==named) return {ambiguous:true};
+    date=named;
+  }
   return {date,slot,clock:!!clock,ambiguous:slots.length>1 || (!!clock && clock!==slot)};
 }
 
