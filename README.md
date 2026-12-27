@@ -1,72 +1,71 @@
 # Relay · Delivery NDR Rescue
 
-[Hosted pilot](https://relay-ndr-pilot.onrender.com) · [Judge walkthrough](docs/walkthrough.md) · [Discovery](docs/discovery.md) · [Architecture](docs/architecture.md) · [Verification](docs/verification.md) · [Release checklist](docs/submission.md)
+[**Open the live pilot**](https://relay-ndr-pilot.onrender.com/#scenarios) · [Health check](https://relay-ndr-pilot.onrender.com/healthz) · [Architecture](ARCHITECTURE.md) · [Walkthrough](docs/walkthrough.md) · [Test evidence](docs/verification.md) · [AI usage log](AI_USAGE_LOG.md)
 
-Relay helps Dellivery’s NDR team resolve failed cash-on-delivery attempts before a courier returns the parcel. The customer can choose another delivery slot, fix an address, request a prepaid link or confirm a return in English, Hinglish, Hindi or Tamil. Operators can take over, inspect the exact instruction saved in the transport management system (TMS) and investigate disputed bookings.
+About 18% of cash-on-delivery orders in the brief miss their first delivery. Each return to origin (RTO) costs the brand ₹150–₹200. Relay turns a non-delivery report (NDR) into a multilingual chat, asks the customer to confirm a specific change and checks what the transport management system (TMS) actually saved.
 
-The working branch is [`feature/rescue-pilot`](https://github.com/vishal-cody/Delivery-NDR-Rescue/tree/feature/rescue-pilot). Public visitors get isolated simulations with 36 synthetic cases. Rooms expire after 30 minutes of inactivity or a restart. The grading routes use the actual [TMS sandbox](https://d2fx6o52qv8n2b.cloudfront.net/) with each grader’s own key.
+**The critical case is a lost reply.** If dispatch saved a booking but the network dropped the response, booking again could send a second rider. Relay keeps the original instruction, checks the shipment and gives unresolved cases to the desk.
 
-**Try the browser demo** — Open [Talk to AI Agent](https://relay-ndr-pilot.onrender.com/#call) or [Try scenarios](https://relay-ndr-pilot.onrender.com/#scenarios). To check which revision is running, compare the [health response](https://relay-ndr-pilot.onrender.com/healthz) with the first 12 characters of the feature branch commit.
+## Try the lost-response case in three minutes
 
-## Rehearse the ₹0 build
+1. Open [Try scenarios](https://relay-ndr-pilot.onrender.com/#scenarios) and choose **Lost TMS response**. Alternatively, use **New simulation → Unreachable** and enable both **Lose the first write response** and **Fail the first verification read**.
+2. In **Open chat**, choose an offered day and an evening slot. Send `subah` (morning). Check that the new proposal says morning and the **Write log** is still empty.
+3. Send `haan` (yes). The simulated TMS saves the change, loses its response and fails the first verification read. The desk should show a case for review.
+4. Select **Recheck TMS**. Look for one verified instruction in **Write log**. Repeat `haan` and check that there is still only one booking.
+5. Send `I wanted evening, not morning`. The desk should see a dispute. **Check status only** lets an operator inspect the booking while dispatch handles the correction.
 
-**No telephone dialing or new Gemini or ElevenLabs requests.** The [Twilio assessment and read-only checklist](docs/trial.md) explain the India trial restrictions. Relay uses local interpretation and browser speech. An existing matching cached result may be reused until it expires.
+## Test access
 
-In a fresh copy of the source, run `npm ci --ignore-scripts` once. Then run `npm run pilot` and open [Talk to AI Agent](http://127.0.0.1:8796/#call) or [Try scenarios](http://127.0.0.1:8796/#scenarios). On Windows use `npm.cmd` if needed. No payment account or phone number is required.
+| Who | How to get in | Data and permissions |
+|---|---|---|
+| Judge or visitor | [Open Relay](https://relay-ndr-pilot.onrender.com/) without a login | An isolated room with 36 synthetic cases. It expires after 30 minutes of inactivity or a restart. |
+| Test customer | Select a case and use **Open chat** | The ticket in the link grants access to that case. Use fictional details. |
+| Evaluator | Use the [two POST routes](#evaluator-contract) with a disposable sandbox key | Reads and writes the supplied sandbox tenant, separate from preview rooms. |
+| Private operator | Use the deployment’s `OPS_TOKEN` where configured | No shared admin password. Keep the token and customer links private. |
 
-**Try a correction.** Choose Hinglish and allow the microphone after reading the notice. Say “Kal shaam,” then “Nahi, parso subah.” Check the revised day and window before saying “Haan, confirm kar do.” Open **View in desk** to inspect the single verified instruction. Sundays are excluded. Use the keypad to choose another available date if needed.
+Render Free can take a minute to wake. If the first request returns 502, wait for the [health check](https://relay-ndr-pilot.onrender.com/healthz) and reload. The submission branch is [`feature/rescue-pilot`](https://github.com/vishal-cody/Delivery-NDR-Rescue/tree/feature/rescue-pilot).
 
-New calls start in English. Open **Audio & privacy options → Check English input** to test with silence and keep the microphone off. Compatible browsers load about 46 MB of English recognition files from Relay on first use. Wait for **Listening** before speaking. For other languages or if the local model is unavailable, browser recognition may send audio to a speech service. Select **Only use on-device recognition** to prevent that fallback. Use fictional details only. **Use text instead** skips the microphone. The `--offline` option disables provider cache reuse. See the [voice guide and manual checks](docs/voice.md).
+## Evaluation guide and feature status
 
-| Start here | What to verify |
-|---|---|
-| **Talk to AI Agent** | Try hands-free conversation, corrections, language switching or an interruption. In **Advance payment required**, simulate a failure and a successful retry. A fresh confirmation still precedes booking. |
-| **Disputed refusal** | Send the Hinglish example. Copilot separates the refusal scan from the customer’s report that the rider lacked change. It keeps the desired evening and flags the case for independent review. |
-| **Second failure & retry** | Nila Home locks scheduling after two failed attempts. Fail a demo UPI payment, retry, unlock the calendar and confirm once. Check the timeline for one verified reattempt. |
-| **When work finishes** | Try an indirect request. Review an available cached suggestion or choose the window when asked. The customer still confirms the exact proposal. |
-| **Multilingual reminder** | Choose **Simulate no reply** to skip the wait. Answer the browser reminder using a microphone or text, or mark it unanswered and inspect desk review. **Try keypad** is an alternative. |
-| **Lost TMS response** | Confirm a booking, then reconcile. The first verification fails on purpose. The saved operation key survives the retry. |
+| Criterion | What to verify | Implementation or evidence |
+|---|---|---|
+| M1 · Discovery · 10 | Follow a failed delivery from the manual call queue to dispatch. Check the scope, risks, RTO and reattempt metrics. | [Discovery note](docs/discovery.md) |
+| M2 · TMS integration · 15 | Inspect paginated polling, per-key rate limits and retries. Reproduce the lost response above. | [Transport client](src/tms.js) · [Recovery design](ARCHITECTURE.md#write-recovery) |
+| M3 · Conversation · 20 | Try unreachable, address, refusal and disputed orders. Change the slot, add a landmark, correct a PIN or request prepaid. Check one reminder, language switching and abuse handling. | [Decision logic](src/agent.js) · [Understanding](src/understand.js) · [Templates](src/words.js) |
+| M4 · Write-back · 15 | Compare the conversation, shipment timeline and verified operation. Check the five recorded sandbox outcomes. | [Hosted checks](docs/verification.md) · [Acceptance script](scripts/acceptance.js) |
+| M5 · Ops console · 15 | Filter the queue, take over a case and reply as an operator. Inspect contacted, resolved, rescue rate and resolution time in **Insights**. | [Metrics](src/operations.js) · [Operator demo](docs/walkthrough.md) |
+| M6 · Safety · 10 | Request a discount or refund, then send `STOP` during takeover. Check suppression and the restricted model vocabulary. | [Privacy boundaries](docs/architecture.md#authority-and-privacy) · [Interpreter](src/interpret.js) |
+| Engineering · 15 | Run the [local checks](#verification), inspect CI and compare the deployed revision with the evidence record. | [Hosting](docs/hosting.md) · [GitHub Actions](https://github.com/vishal-cody/Delivery-NDR-Rescue/actions) |
 
-Change thresholds, language, tone and exceptions in **Policies**. Use **New simulation** to compare attempts 1–3 on the same brand. **Insights** reports simulated conversions, discrepancies, verified actions and editable cost assumptions. The [evidence](docs/verification.md) includes the unfamiliar multilingual probe and its misses.
+**G1 and G2.** Run the supplied conversations in **Eval lab**. Edit message, operator, model, voice and fixed costs in **Insights** to estimate ₹ per undisputed verified rescue. In **Policies**, change a brand’s tone, languages, permitted actions and advance threshold. [Brand rules](src/policies.js) apply independently by tenant.
 
-## Try the hardest failure first
+**Bonus features.** Try Hindi and Tamil script in chat. Submit an invalid PIN and correct it. The evaluator uses the sandbox serviceability lookup while preview rooms use fixtures. [Talk to AI Agent](https://relay-ndr-pilot.onrender.com/#call) is a browser simulation. It places no outbound telephone calls. Demo UPI moves no money. [Trial constraints](docs/trial.md) explain the ₹0 scope.
 
-1. Select **New simulation → Unreachable**. Enable **Lose the first write response** and **Fail the first verification read**. Open the private **Open chat** link.
-2. Choose an offered date, then an evening slot. Type `subah` to change it to morning. Check the read-back before confirming with `haan`. No instruction is sent before confirmation.
-3. Both simulated failures leave the case in review. **Recheck TMS** reads the saved instruction first. Inspect the single verified entry in **Write log**.
-4. Say `I wanted evening, not morning` after the booking. Use **Check status only** to see what dispatch has. A disputed booking goes to a person. The agent cannot create another run to correct it.
-5. In a new untouched case, **Try voice** plays the reminder flow with a keypad. **Eval lab** runs the official sample replay or 60 additional challenges. **Insights** separates verified actions from delivery outcomes and lets you edit unit costs.
+## Local setup
 
-## Run locally
-
-Use Node.js 22.13 or newer. The built-in SQLite driver can emit an experimental warning on Node 22.
+Use Node.js 22.13 or newer and npm. On Windows, use `npm.cmd` if PowerShell blocks `npm`.
 
 ```sh
 git clone --branch feature/rescue-pilot --single-branch https://github.com/vishal-cody/Delivery-NDR-Rescue.git
 cd Delivery-NDR-Rescue
 npm ci --ignore-scripts
-npm start
+npm run pilot -- --offline
 ```
 
-Open [localhost](http://127.0.0.1:8787). The standard server uses environment variables provided by the shell and a persistent SQLite simulator. Set `DEMO_PACK` to an external `ndr_events.jsonl` path and `DATA_DIR` to a fresh directory to open the full pilot cohort. Keep the raw pack, secrets, transcripts and databases out of Git.
+Open [local scenarios](http://127.0.0.1:8796/#scenarios). No environment file, API keys or payment account are required. The pilot reads an optional ignored `.env.local`, clears external TMS, database and telephony settings and uses `data/phase2`. The offline flag also skips provider cache reuse. Browser speech services and sample downloads can still require network access.
 
-The rehearsal command reads ignored `.env.local`, clears any ambient TMS, telephony and hosted database configuration, and uses `data/phase2`. It defaults to private judging rooms. Add `-- --desk` for a persistent loopback operator simulation. See [provider controls](docs/hosting.md#provider-controls) before enabling paid requests.
+| Configuration | When to use it |
+|---|---|
+| [`.env.example`](.env.example) | Reference for optional settings. Keep real values in an ignored local file or host secrets. Never commit the pilot pack, credentials, transcripts or databases. |
+| `npm run pilot -- --desk` | Persistent local operator simulation on port 8796. |
+| `npm start` | Standard server on [port 8787](http://127.0.0.1:8787) using shell variables. To load an existing local file explicitly, run `node --env-file=.env.local src/server.js` instead. |
+| `DATA_DIR` and `DEMO_PACK` | Use a fresh data directory and an external path to `ndr_events.jsonl` for the full simulator cohort. |
+| `TMS_API_KEY`, `OPS_TOKEN`, `DATA_KEY`, `DATABASE_URL` | Private polling, operator access, encryption and PostgreSQL. Follow the [hosting guide](docs/hosting.md) before connecting a shared service. |
 
-## Run checks
-
-```sh
-npm run build
-npm test
-npm run challenge
-npm run holdout
-npm run trial:check
-npm run eval -- ../sample_conversations.jsonl
-npm run cohort -- ../ndr_events.jsonl
-```
-
-The build checks 18 browser assets without dependencies. The automated tests use provider and microphone doubles. They exercise HTTP hooks, turn taking, confirmation, retries, privacy, multilingual turns, callback safety, policy isolation, checkout races and embedded PostgreSQL. CI also restarts the Docker image against PostgreSQL 16. The last two commands read files from the [v1.1 pilot archive](https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797841775583-dellivery_pack_v1.1.zip). The hosted lab checks the archive digest before extracting the sample conversations. See the [verification record](docs/verification.md) for evidence and limitations.
+**Voice check.** English is the default. Under **Audio & privacy options**, choose **Check English input** to test with silence. Compatible browsers load about 46 MB on first use. Wait for **Listening**. Select **Only use on-device recognition** to prevent browser speech service fallback, or **Use text instead**. See [voice checks](docs/voice.md).
 
 ## Evaluator contract
+
 
 The base URL is `https://relay-ndr-pilot.onrender.com`. The grading service has `ENABLE_EVAL=true`. This flag is off by default locally. Send JSON with `Content-Type: application/json`.
 
@@ -77,43 +76,29 @@ The base URL is `https://relay-ndr-pilot.onrender.com`. The grading service has 
 
 The first request looks up the open NDR by AWB. The second waits for any write and verification attempts. A failed verification routes to review. An empty message array can mean the contact has opted out, the desk owns the thread or a duplicate confirmation required no response. Grader conversations stay separate from public rooms. Pass only disposable sandbox credentials to a deployment you control.
 
-## How the pilot works
+## Verification
 
-```mermaid
-flowchart LR
-  A[Open NDR pages or evaluator lookup] --> B[Deduplicate by tenant and NDR]
-  B --> C[Local language and policy checks]
-  C -. Approved vocabulary .-> J[Cached suggestion or local clarification]
-  J -. Validated categories .-> C
-  C <--> D[Private web chat]
-  C --> K{Booking permitted?}
-  K -->|Demo checkout required| L[Separate simulated ledger]
-  L -->|Success or authorised exemption| K
-  K -->|Yes| E[Customer confirmation and durable key]
-  E --> F[TMS write and shipment read]
-  F --> G[Verified receipt or human review]
-  G --> H[Ops queue and timeline]
-  H --> D
-  C --> I[One reminder or voice simulation]
-  I --> H
-  C --> M[Copilot compares reports]
-  M --> H
+```sh
+npm run build
+npm test
+npm run challenge
+npm run holdout
+npm run eval -- ../sample_conversations.jsonl
+npm run cohort -- ../ndr_events.jsonl
 ```
 
-| Component | Behaviour |
-|---|---|
-| [Transport](src/tms.js) | Follows `next_page`. Limits each key to 29 attempts per rolling minute, with background work capped at 20. Retries transient failures with jitter, respects `Retry-After` and preserves the operation key. |
-| [Orchestrator](src/agent.js) | Serialises turns by contact, checks the India delivery calendar and PIN serviceability, replaces edited proposals and requires explicit confirmation. STOP blocks immediately. Abuse closes politely. |
-| [Language model](src/understand.js) | A local character-trigram classifier and multilingual parsers propose actions. Templates keep promises bounded. [Cached Gemini or same-host Ollama suggestions](src/interpret.js) use only approved vocabulary and cannot author a TMS write. |
-| [Privacy and recovery](src/store.js) | Encrypts stored case records and credentials. The operator desk retains the conversation for handling. Logs and model inputs exclude raw chats, phone numbers and addresses. PostgreSQL supports a single active writer. |
-| [Brand policy](src/policies.js) | Versioned rules per brand and tenant. COD stays available by default. Advance policies can start at failure one, two or three. |
-| [Payment simulation](src/payments.js) | Ticket-scoped simulated payments have their own encrypted history. They never write a payment state to transport. A successful retry still needs delivery confirmation. |
-| [Ops copilot](src/copilot.js) | Shows the courier record, possible cause, open questions and reasons for review. A model-only explanation cannot create a courier discrepancy. |
-| [Browser calls](src/calls.js) | Speech, text and keypad use the same desk and booking checks. Server-generated prompts use a cached clip when available and fall back to browser speech. The existing keypad reminder remains available. |
-| [Reporting](src/operations.js) | Rescue rate is verified reattempts, address changes or prepaid requests divided by contacted shipments. Returns count as resolved. Disputes stay visible. Costs include messages, desk time, model requests, voice attempts and fixed costs. |
+The last two commands expect files from the [pilot pack v1.1](https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797841775583-dellivery_pack_v1.1.zip) one directory above the repository. Adjust the paths if needed.
 
-## Hosting and limits
+| Check | Recorded result | Interpretation |
+|---|---|---|
+| Automated suite | 163 passed | Includes provider and microphone doubles. |
+| Supplied outcome replay | 300/300 across 130 unique sequences | Repeated examples limit how much this says about unseen customers. |
+| Additional challenges | 60/60 | Authored regression cases. |
+| Indirect-language probe | 7/16 offline | Unfamiliar phrasing remains a weakness. See [misses and conditions](docs/verification.md). |
+| Duplicate ingestion | 2,000 events replayed twice → 2,000 threads | Checks deduplication. |
 
-[Render and sandbox setup](docs/hosting.md) covers private polling, persistence, zero-spend controls and external acceptance. [Vercel](docs/vercel.md) can serve only the frontend and forward API traffic to Render. The free Render service sleeps when idle. Wake it before a demo. Production reminders require always-on compute and durable storage.
+A **verified rescue** means a matching TMS reattempt, address change or prepaid request. The dashboard divides these by contacted shipments. A confirmed return counts as resolved. Only downstream delivery scans and a comparable control cohort can establish actual RTO savings.
 
-This pilot cannot prove a courier delivered a parcel or a payment settled. The web chat has no WhatsApp delivery receipt. Production use needs approved channels, identity-backed roles, a retention policy, bilingual review, dispatch escalation procedures and a controlled cohort with final courier scans. See the [AI use disclosure](AI_USAGE_LOG.md).
+## Walkthrough and release
+
+Use the [walkthrough](docs/walkthrough.md) for the wrong-reschedule role-play, [architecture trade-offs](ARCHITECTURE.md#trade-offs) for design questions and [discovery metrics](docs/discovery.md) for week one. Check the [submission checklist](docs/submission.md) before judging. Render hosts the API and reminder loop. [Optional Vercel setup](docs/vercel.md) covers the frontend proxy. A sleeping free instance can delay reminders.

@@ -1,12 +1,20 @@
 # Verification record
 
+## Hosted release · [94c2637](https://github.com/vishal-cody/Delivery-NDR-Rescue/commit/94c2637f1b0ee8b7661d335ad0b7704c58ee8682)
+
+The Render health check identified this revision. Both evaluator routes ran against a disposable sandbox tenant. Independent before-and-after timeline reads showed one new event per tested action across five shipments — `REATTEMPT_SCHEDULED`, `ADDRESS_UPDATED`, `PAYMENT_LINK_SENT`, `RTO_CONFIRMED` and `CUSTOMER_OPTED_OUT`. See the [acceptance script](../scripts/acceptance.js) and [CI run](https://github.com/vishal-cody/Delivery-NDR-Rescue/actions/runs/52117497529).
+
+In the hosted simulator, a lost response followed by a failed read recovered through **Recheck TMS**. A later wrong-slot dispute went to review with the original booking intact. Synthetic audio exercised the English recognition path. Live microphone performance across devices and accents remains unverified.
+
+## Earlier checks
+
 Checked on 25–27 December 2026 UTC with Node 22.17.0. This record distinguishes local checks of the conversational build from earlier hosted runs. Compare [the running revision](https://relay-ndr-pilot.onrender.com/healthz) with the GitHub commit before using a result as release evidence.
 
 ## Wrong delivery window · 27 December
 
 The published revision `cbff740c613a` and the earlier local candidate ignored “I wanted evening, not morning” after a verified booking. The parser correctly reported ambiguity, but the completed-case handler looked only at explicit date and slot values. Five of seven [dispute tests](../test/dispute.test.js) failed before the fix. All seven passed after routing ambiguous schedule replies to human review in [Desk.receive](../src/agent.js). Tests check the saved instruction and timeline remain unchanged. Thanks and repeated confirmations stay resolved. STOP still takes priority.
 
-The local candidate passed all 163 tests, 300 supplied conversations and 60 challenges. A separate checkout of the published revision passed its 54 existing tests, both replays and double ingestion of 2,000 events. The public health endpoint initially returned 502 before serving the older revision. The updated handling still needs verification on the final submitted host.
+The local candidate passed all 163 tests, 300 supplied conversations and 60 challenges. A separate checkout of the previously published revision passed its 54 existing tests, both replays and double ingestion of 2,000 events. The public health endpoint initially returned 502 before serving the older revision. The hosted release above subsequently passed the dispute check.
 
 ## English microphone recovery · 27 December
 

@@ -11,7 +11,7 @@ The extended prototype demonstrates policy-driven advance payment with simulated
 | Project | [Public feature branch](https://github.com/vishal-cody/Delivery-NDR-Rescue/tree/feature/rescue-pilot) |
 | Local candidate | From the local source, run `npm run pilot` and open [Talk to AI Agent](http://127.0.0.1:8796/#call) or [Try scenarios](http://127.0.0.1:8796/#scenarios). [Review the ₹0 controls](trial.md). The `--offline` flag also disables cache reuse. |
 | Hosted pilot and evaluator base | [Render](https://relay-ndr-pilot.onrender.com) · [Health check](https://relay-ndr-pilot.onrender.com/healthz) |
-| Problem and decisions | [Discovery](discovery.md) · [Architecture](architecture.md) · [AI use](../AI_USAGE_LOG.md) |
+| Problem and decisions | [Discovery](discovery.md) · [Architecture](../ARCHITECTURE.md) · [AI use](../AI_USAGE_LOG.md) |
 | Presentation | [Four-minute walkthrough and Q&A](walkthrough.md) · [Verification results and limitations](verification.md) |
 
 **Release check** — Compare the hosted revision with the first 12 characters of the feature branch commit. Open [Talk to AI Agent](https://relay-ndr-pilot.onrender.com/#call) and [Try scenarios](https://relay-ndr-pilot.onrender.com/#scenarios) in a fresh window. Public rooms use synthetic cases. The evaluator routes use the supplied sandbox tenant.

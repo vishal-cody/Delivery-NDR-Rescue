@@ -1,5 +1,7 @@
 # How Relay decides what to write
 
+See the [system architecture](../ARCHITECTURE.md) for the data model, transport recovery and design trade-offs.
+
 Relay runs one Node process with an encrypted case store. The transport management system (TMS) owns dispatch state. An operator can inspect a booking and route a correction to dispatch. The agent cannot reverse a saved booking on its own.
 
 ## Turn processing
