@@ -1,3 +1,4 @@
+import {checkoutCard} from './checkout.js';
 const $=id=>document.getElementById(id);
 const [id,ticket]=location.hash.slice(1).split('/');
 const words={
@@ -6,7 +7,7 @@ const words={
   hi:['संदेश लिखें','भेजें','संदेश बंद करने के लिए STOP लिखें।','संदेश बंद हैं।','नया संदेश आया है। जवाब देने से पहले उसे पढ़ें।','सहायता'],
   ta:['செய்தி எழுதவும்','அனுப்பு','செய்திகளை நிறுத்த STOP என அனுப்பவும்.','செய்திகள் நிறுத்தப்பட்டன.','புதிய செய்தி வந்துள்ளது. பதிலளிக்கும் முன் அதைச் சரிபார்க்கவும்.','உதவி']
 };
-let count=-1,busy=false,options='',changed=false;
+let count=-1,busy=false,options='',changed=false,payView='';
 
 function render(c) {
   const [placeholder,action,hint,disabled,stale,support]=words[c.lang]||words.en;
@@ -18,9 +19,11 @@ function render(c) {
   $('info').textContent=c.brand+' · '+c.awb;
   $('hint').textContent=stopped?disabled:changed?stale:hint;
   $('hint').classList.toggle('warning',changed&&!stopped);
-  if (c.messages.length!==count) {
+  const nextCard=stopped?'':checkoutCard(c.payment,c.lang);
+  if (c.messages.length!==count||nextCard!==payView) {
     const feed=$('feed');
     const following=feed.scrollHeight-feed.clientHeight-feed.scrollTop<70 || count<0;
+    feed.querySelector('.payment-card,.pay-receipt')?.remove();
     if (count<0 || count>c.messages.length) {feed.replaceChildren();count=0;}
     for (const m of c.messages.slice(count)) {
       const el=document.createElement('div');
@@ -32,7 +35,9 @@ function render(c) {
       el.append(when);feed.append(el);
     }
     count=c.messages.length;
-    if (following||c.messages.at(-1)?.sender==='customer') feed.scrollTop=feed.scrollHeight;
+    if (nextCard) feed.insertAdjacentHTML('beforeend',nextCard);
+    if (following||c.messages.at(-1)?.sender==='customer'||nextCard!==payView) feed.scrollTop=feed.scrollHeight;
+    payView=nextCard;
   }
   $('chatbox').hidden=stopped;
   const fingerprint=JSON.stringify([count,c.choices]);
@@ -51,21 +56,21 @@ function render(c) {
     $('feed').scrollTop=$('feed').scrollHeight;
   }
 }
-async function request(text,revision) {
+async function request(text,revision,payment) {
   const res=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({id,ticket,text,revision})});
-  if (res.status===409&&text) {changed=true;return request();}
+    body:JSON.stringify(payment?{id,ticket,...payment}:{id,ticket,text,revision})});
+  if (res.status===409&&(text||payment)) {changed=true;return request();}
   if (!res.ok) throw new Error();
   render(await res.json());
 }
-async function update(text,revision) {
-  if (busy&&!text) return;
-  if (busy) {await busy;return update(text,revision);}
+async function update(text,revision,payment) {
+  if (busy&&!text&&!payment) return;
+  if (busy) {await busy;return update(text,revision,payment);}
   let finish;
   busy=new Promise(resolve=>{finish=resolve;});
   try {
-    if (text) changed=false;
-    await request(text,revision);
+    if (text||payment) changed=false;
+    await request(text,revision,payment);
     return !changed;
   } catch {
     $('info').textContent='Chat unavailable. Check your private link.';
@@ -83,6 +88,13 @@ async function send(text,version,quick=false) {
   if (!quick) $('text').focus();
 }
 $('chatbox').onsubmit=e=>{e.preventDefault();send($('text').value.trim(),count);};
+$('feed').onclick=async e=>{
+  const b=e.target.closest('[data-pay]');
+  if (!b||b.disabled) return;
+  b.disabled=true;
+  await update(undefined,undefined,{payment:b.dataset.pay,version:b.dataset.version});
+  b.disabled=false;
+};
 update();
 setInterval(()=>{if (!document.hidden) update();},3000);
 document.addEventListener('visibilitychange',()=>{if (!document.hidden) update();});

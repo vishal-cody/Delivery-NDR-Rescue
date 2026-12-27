@@ -129,6 +129,14 @@ function parseSchedule(t,now) {
 // E.g. "kal subah nahi, shaam" means tomorrow evening, not an alternative list.
 export function schedule(t,now) {
   const parse=s=>parseSchedule(s,now);
+  // "Change my morning slot to evening tomorrow" keeps only the
+  // replacement window, with the original day if it is still applicable.
+  const edited=t.match(/^(?:actually[ ,]*)?(?:change|move|switch|shift)(?: my| the| it)? (.+?) (?:to|for) (.+)$/i);
+  if (edited) {
+    const old=parse(edited[1]),replacement=parse(edited[2]);
+    if (old.slot&&replacement.slot&&!old.ambiguous&&!replacement.ambiguous)
+      return {...replacement,date:replacement.date||old.date,correction:true};
+  }
   const split=t.split(/\s+(?:or|either|ya(?: phir)?|या|அல்லது)\s+/i);
   if (split.length>1 && split.filter(s=>parse(s).date||parse(s).slot).length>1)
     return {ambiguous:true};
@@ -144,7 +152,7 @@ export function schedule(t,now) {
   }
   const prefix=t.match(/^(.*?)\b(?:not|don't|do not)\s+(?:come |deliver )?([^,;.]+)[,;.]\s*(.+)$/i);
   if (prefix) {
-    const old=parse(prefix[2]), replacement=parse(prefix[1]+' '+prefix[3]);
+    const old=parse(prefix[2]), replacement=parse(prefix[1]+' '+prefix[3].replace(/\bday after\b(?! tomorrow)/i,'day after tomorrow'));
     if ((old.date||old.slot) && (replacement.date||replacement.slot))
       return {...replacement,correction:true};
   }

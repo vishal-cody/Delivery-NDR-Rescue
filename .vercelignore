@@ -24,3 +24,7 @@ scripts/probe.js
 scripts/replay.js
 scripts/sandbox.js
 scripts/acceptance.js
+scripts/pilot.js
+scripts/prepare-speech.js
+scripts/holdout.js
+scripts/holdout.json

@@ -4,7 +4,11 @@ The [live Render desk](https://relay-ndr-pilot.onrender.com) works on its own. T
 
 ## Deploy this branch manually
 
-Use Node 22.13 or newer. In a fresh directory run the following commands yourself.
+Release the matching backend on Render first. The conversational frontend expects the scenario list, decision controls, payment ledger, server-side speech and `/api/cases/{id}/call` routes. A fresh clone will contain this build only after the authorised push. Vercel publication remains a separate manual step.
+
+Use Node 22.13 or newer. For the prepared `Relay-english-vercel.zip`, extract into a clean folder, open the directory containing `vercel.json` and run `node scripts/check-static.js`. After the matching backend is live, run `npx vercel@latest --prod` in that directory. The archive includes the static client, its English speech assets and build configuration. Run backend tests and the public probe from the full source. On the final HTTPS origin, open `/#call` in a top-level tab, run **Audio & privacy options → Check English input** and repeat the [manual device checks](voice.md#manual-device-checks-before-judging). Keep the files under `public/speech/` together. The model is compressed internally and the browser decompresses it once.
+
+For a fresh checkout after release, use these commands.
 
 ```powershell
 git clone --single-branch --branch feature/rescue-pilot https://github.com/vishal-cody/Delivery-NDR-Rescue.git
@@ -29,7 +33,7 @@ The [project configuration](https://vercel.com/docs/project-configuration/vercel
 
 ## Verify the URL
 
-1. Open the assigned `https://…vercel.app` URL in a private browser window. Allow the Render host to wake up. Open **New simulation** and **Open chat**, send a reply, then check that the desk updates.
+1. Open the assigned `https://…vercel.app` URL in a private browser window. Allow Render to wake up. Open **Try scenarios → Second failure & retry** and **Open chat**. Fail a demo payment, retry and select a slot. Check that only the confirmed booking appears in the write log. Inspect **Insights** for the simulated conversion. Open **Multilingual reminder**, choose **Simulate no reply** and verify the ₹0 browser simulation label.
 2. Visit `/healthz` on both hosts. Confirm that `ok` is true and both show the same backend revision. Open `/api/desk` in a new tab with no credentials. A 401 response containing `preview: true` is expected.
 3. For a full check, run the commands below from the checkout with your actual URL. Omit the trailing slash. This creates an isolated simulation, checks that evaluation is enabled with an invalid empty request, and runs the two replay suites. It sends no SMS, payment request or phone call.
 

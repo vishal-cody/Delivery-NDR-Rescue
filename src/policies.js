@@ -1,6 +1,7 @@
 import {readFileSync} from 'node:fs';
 import {Failure} from './tms.js';
 import {languages} from './words.js';
+import {defaults,validateAdvance} from './payments.js';
 
 export const brands=JSON.parse(readFileSync(new URL('../brands.json',import.meta.url)));
 const actions=['reattempt','address_update','prepaid','rto'];
@@ -20,11 +21,13 @@ export class Policies {
     return this.byTenant.get(tenant);
   }
   get(tenant,brand) {
-    return this.entries(tenant).get(brand)||
-      {...brands.default,...(Object.hasOwn(brands,brand)?brands[brand]:{}),version:0};
+    const preset=Object.hasOwn(brands,brand)?brands[brand]:{};
+    const value=this.entries(tenant).get(brand)||
+      {...brands.default,...(tenant!=='demo'&&preset.advance?{}:preset),version:0};
+    return {...value,advance:{...defaults,...value.advance}};
   }
   list(tenant,cases) {
-    const names=new Set([...Object.keys(brands),...cases.map(c=>c.brand)]);
+    const names=new Set([...Object.keys(brands).filter(b=>tenant==='demo'||!brands[b].advance),...cases.map(c=>c.brand)]);
     return Object.fromEntries([...names].sort().map(b=>[b,this.get(tenant,b)]));
   }
   async set(tenant,brand,rule,now) {
@@ -33,7 +36,9 @@ export class Policies {
     const current=this.get(tenant,brand);
     if (rule.version!==current.version) throw new Failure(409);
     const next={tone:rule.tone,actions:[...rule.actions],languages:[...rule.languages],
+      advance:validateAdvance(rule.advance===undefined?current.advance:rule.advance),
       version:current.version+1,changed:now};
+    if (next.advance.mode!=='allow'&&!next.actions.includes('prepaid')) throw new Failure(422);
     const entries=this.entries(tenant);
     entries.set(brand,next);
     this.store.put(scopeKey(tenant),[...entries]);

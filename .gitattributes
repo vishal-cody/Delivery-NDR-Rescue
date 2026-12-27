@@ -1,0 +1,4 @@
+# Preserve the pinned speech decoder, model and license byte-for-byte.
+public/speech/vosk.js -text
+public/speech/en-0.15.bin binary
+public/speech/LICENSE.txt -text

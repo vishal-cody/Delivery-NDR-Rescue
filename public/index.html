@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Relay · Delivery desk</title>
-<link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/style.css">
+<link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/studio.css">
+<link rel="stylesheet" href="/call.css">
 </head>
 <body class="connecting">
 <header><div class="wrap bar">
@@ -13,7 +14,9 @@
 </div></header>
 <main class="wrap">
   <div class="pagehead"><div><h1 id="title">Delivery desk</h1><p id="sub">Manage failed deliveries and follow every recovery.</p></div>
-    <button class="primary" id="create" hidden><span data-icon="plus"></span>New simulation</button>
+    <div class="headtools"><button id="create" aria-label="New simulation" title="New simulation" hidden><span data-icon="plus"></span>New simulation</button>
+      <a href="#call" id="talk-ai" hidden><span data-icon="phone"></span>Talk to AI Agent</a>
+      <a href="#scenarios" id="explore" class="primary" hidden><span data-icon="play"></span>Try scenarios</a></div>
   </div>
   <section id="stats" class="stats"></section>
   <section class="connection pane" role="status" aria-live="polite">
@@ -35,6 +38,7 @@
     <aside class="details pane" id="details"></aside>
   </div>
   <section id="extra" hidden></section>
+  <section id="call-room" aria-label="Browser call" hidden></section>
 </main>
 <dialog id="modal"><form id="form"></form></dialog>
 <div role="status" id="toast" hidden></div>

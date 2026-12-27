@@ -23,8 +23,14 @@ export function choices(desk,c) {
   if (c.unknown&&!c.replied) return rules.languages.map(k=>({text:languageNames[k]}));
   const items=[];
   if (c.asking||(c.reason==='ADDRESS_ISSUE'&&!c.replied)) return [option('human')];
+  const pay=desk.payment(c);
+  if (pay.locked) {
+    if (!pay.demo&&!pay.pending&&pay.payable) items.push(option('prepaid'));
+    if (rules.actions.includes('rto')) items.push(option('rto'));
+    return [...items,option('human')];
+  }
   if (c.reason==='COD_NOT_READY'&&!c.replied) {
-    if (c.mode==='COD' && rules.actions.includes('prepaid')) items.push(option('prepaid'));
+    if (c.mode==='COD' && !pay.available && rules.actions.includes('prepaid')) items.push(option('prepaid'));
     if (c.mode==='COD' && rules.actions.includes('reattempt')) items.push(option('cash'));
   } else {
     if (c.reason==='CUSTOMER_REFUSED' && rules.actions.includes('rto')) items.push(option('rto'));

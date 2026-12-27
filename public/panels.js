@@ -1,9 +1,11 @@
+import {gallery,policyNames,policyFields,policyValue} from './studio.js';
 const $=id=>document.getElementById(id);
 const extra=$('extra');
 const percent=(n,d)=>d?Number((n*100/d).toFixed(1))+'%':'—';
 let running='',failure='',results={},selected='challenges',onlyFailures=false;
 let operations=[],filter='all',shown=60,settings;
 let showing='',lastHtml='';
+let group='All',launching=false;
 
 function table(headers,rows,empty='No matching records') {
   return `<div class="scrolltable"><table><thead><tr>${headers.map(k=>'<th>'+k+'</th>').join('')}</tr></thead><tbody>${
@@ -29,9 +31,9 @@ function assumptions(s) {
 }
 function editCosts(s) {
   const values=assumptions(s);
-  const inputs=[['message','Outbound message'],['desk','Human takeover'],['model','Model request'],['voice','Voice attempt'],['fixed','Fixed cost for this cohort']]
+  const inputs=[['message','Outbound message'],['desk','Human takeover'],['model','Model request'],['input','1M input tokens'],['output','1M other tokens'],['speech','1,000 speech characters'],['voice','Live call attempt'],['fixed','Fixed cost for this cohort']]
     .map(([k,title])=>`<label>${title} (₹)<input type="number" name="${k}" min="0" max="100000000" step="0.001" required value="${Number(values[k]||0)}"></label>`).join('');
-  settings.modal('Explore costs',inputs+'<p>These assumptions apply to this tab only.</p>','Calculate',data=>{
+  settings.modal('Explore costs',inputs+'<p>Token prices replace the per-request model rate. Set unknown rates to zero. This estimate applies to this tab only.</p>','Calculate',data=>{
     sessionStorage.costs=JSON.stringify(Object.fromEntries(Object.entries(data).map(([k,v])=>[k,Number(v)])));
     paint();
   },()=>{sessionStorage.removeItem('costs');paint();});
@@ -42,21 +44,49 @@ function insights() {
     ['Verified recovery action',s.rescued,s.contacted],['Return confirmed',s.returned,s.contacted],
     ['Human takeover',s.taken,s.total]];
   const rates=assumptions(s);
-  const lines=[['Messages',s.sent,rates.message],['Desk takeovers',s.taken,rates.desk],['Model requests',s.modelCalls,rates.model],['Voice attempts',s.voiceCalls,rates.voice]];
+  const u=s.usage||{},f=s.funnel||{},freight=s.freight||{};
+  const fixedModel=rates.input||rates.output?
+    [['Input tokens (M)',(u.input||0)/1e6,rates.input],['Other tokens (M)',((u.tokens||0)-(u.input||0))/1e6,rates.output]]:
+    [['Model requests',s.modelCalls,rates.model]];
+  const lines=[['Messages',s.sent,rates.message],['Desk takeovers',s.taken,rates.desk],...fixedModel,
+    ['Speech (1k chars)',(u.characters||0)/1000,rates.speech],['Live calls',s.voiceCalls,rates.voice]];
   const total=lines.reduce((sum,[,quantity,price])=>sum+(price||0)*quantity,rates.fixed);
-  const value=s.rescued?total/s.rescued:null;
+  const verified=s.verified??s.rescued;
+  const value=verified?total/verified:null;
   const example=!!sessionStorage.costs||!Object.values(s.rates).some(v=>v>0);
   const handoffs=Object.entries(s.handoffs).sort((a,b)=>b[1]-a[1]);
   return `<div class="panels">
+    ${s.funnel?`<article class="wide signal-tiles"><div class="between"><h2>Case signals</h2>
+      <span class="badge active">${settings.session.demo?'Synthetic workspace':'Transport workspace'}</span></div>
+      ${tiles([['Repeat failures',s.repeats,'Attempt 2 or later'],['Discrepancies',s.suspect,s.flagged+' flagged in total'],
+        ['Payment locked',f.locked,f.unlocked+' open without a lock'],['Desk attention',s.needsReview,'Review or reconcile']])}
+      <p>Filter the Inbox by investigation or risk. Review disputed reports against attempt evidence. Check unresolved writes before contacting a customer.</p></article>`:''}
     <article><h2>Recovery funnel</h2><p>First contact uses eligible cases. Reply and recovery rates use contacted shipments.</p>
       ${counts.map(([k,a,b])=>`<div class="barrow"><div class="between"><span>${k}</span><b>${a} / ${b} · ${percent(a,b)}</b></div><progress max="${b||1}" value="${a}"></progress></div>`).join('')}
     </article>
     <article><div class="between"><h2>Cost per verified rescue</h2><button id="rates">Edit rates</button></div>
       <div class="costtotal"><strong>${value==null?'—':'₹'+value.toFixed(2)}</strong><span class="badge ${value!=null&&value<10?'resolved':'review'}">Target under ₹10</span></div>
-      <p>${example?'Illustrative estimate':'Configured rates'} · ₹${total.toFixed(2)} total · ${s.rescued} rescues</p>
+      <p>${example?'Illustrative estimate':'Configured rates'} · ₹${total.toFixed(2)} total · ${verified} undisputed rescues</p>
       <dl>${lines.map(([k,n,p])=>`<dt>${k}</dt><dd>${n} × ₹${p||0}</dd>`).join('')}<dt>Fixed costs</dt><dd>₹${rates.fixed}</dd></dl>
       <p class="note">Rescues count verified reattempts, address changes and prepaid requests. ${s.disputedRescues} of these actions have been disputed. Measure actual deliveries and avoided returns from courier scans.</p>
     </article>
+    ${s.funnel?`<article><h2>Advance payment</h2><p>Current rules require advance on ${f.required} cases and recommend it on ${f.recommended}. ${f.overrides} COD overrides apply.</p>
+      ${settings.session.demo?`<div class="funnel-lines">${[['Demo checkout started',f.started],['Payment successful',f.paid],['Verified reattempt',f.booked]].map(([k,v])=>
+        `<div class="barrow"><div class="between"><span>${k}</span><b>${v} · ${percent(v,f.started)}</b></div><progress max="${f.started||1}" value="${v}"></progress></div>`).join('')}</div>
+        <p>${f.pending} pending · ${f.failed} failed · ${f.cancelled} cancelled · ${f.retried} retried</p><p class="note">One count per shipment per stage. A successful retry can also appear under failures. No money moved.</p>`:'<p>Demo checkout is disabled for transport shipments. A payment link does not verify a settlement.</p>'}
+    </article>
+    <article><h2>Model &amp; voice usage</h2>${table(['In this workspace','Recorded'],[
+      ['AI-assisted verified rescues',u.assisted],['Model requests / cache hits',s.modelCalls+' / '+u.modelHits],
+      ['Reported tokens',u.tokens],['ElevenLabs requests / cache hits',u.speechCalls+' / '+u.speechHits],
+      ['Speech characters requested',u.characters],['Reported voice credits',u.credits||'—']])}
+      <p class="note">${settings.session.capabilities?.cacheOnly?'Cache only. Provider usage figures include any earlier requests. ':settings.session.capabilities?.gemini?'Gemini enabled. ':''}An assisted booking used a suggested window and required customer confirmation. Missing provider receipts and zero rates can understate cost.</p>
+    </article>
+    <article class="wide"><h2>Performance by brand</h2>
+      ${table(['Brand','NDRs','Repeat','Review report','Locked','Demo paid','Verified rescues'],Object.entries(s.brands).sort((a,b)=>b[1].total-a[1].total).map(([k,r])=>[
+        '<b>'+esc(k)+'</b>',r.total,r.repeat,r.suspect,r.locked,r.paid,r.rescued+' · '+percent(r.rescued,r.total)]))}
+      <div class="freight"><div><h2>Potential freight savings</h2><p>If every one of ${freight.eligible} undisputed reattempts and address updates prevented a return at ₹150–200 each. Actual savings need final scans and a comparison group.</p></div>
+      <div><strong>₹${freight.min.toLocaleString('en-IN')}–₹${freight.max.toLocaleString('en-IN')}</strong><small>Illustrative scenario</small></div></div>
+    </article>`:''}
     ${breakdown('By language',s.languages)}
     ${breakdown('By failure reason',s.reasons)}
     <article><h2>Why cases reached the desk</h2>${table(['Last reason','Cases'],handoffs.map(([k,v])=>[esc(k),v]),'No handoffs yet')}</article>
@@ -76,12 +106,14 @@ function policyEditor(brand) {
   const all=['reattempt','address_update','prepaid','rto'],langs=['en','hi','hinglish','ta'];
   modal('Edit '+esc(brand),`<label>Tone<select name="tone">${['warm','concise'].map(t=>`<option ${rule.tone===t?'selected':''}>${t}</option>`).join('')}</select></label>
     ${boxes('languages',langs,'Languages')+boxes('actions',all,'Permitted actions')}
+    ${rule.advance?policyFields(rule.advance):''}
     <p>Keep at least one language and action. Removing approval for a pending change routes it to the desk. STOP always applies.</p>`,
     'Save policy',async d=>{
       const actions=all.filter(k=>d['actions_'+k]);
       const languages=langs.filter(k=>d['languages_'+k]);
       if (!languages.length||!actions.length) throw new Error('Select at least one action and language.');
-      await api('policies',{brand,rule:{tone:d.tone,languages,actions,version:rule.version}});
+      if (d.mode&&d.mode!=='allow'&&!actions.includes('prepaid')) throw new Error('Enable prepaid for this policy.');
+      await api('policies',{brand,rule:{tone:d.tone,languages,actions,version:rule.version,advance:d.mode?policyValue(d):undefined}});
       toast('Policy saved');await refresh();
     });
 }
@@ -90,9 +122,10 @@ function policies() {
   const rows=Object.entries(session.brands).map(([brand,v])=>[
     `<b>${esc(brand==='default'?'Default settings':brand)}</b>`,esc(v.tone),
     v.languages.map(l=>label[l]).join(', '), v.actions.map(l=>label[l]).join(' · '),
+    v.advance?policyNames[v.advance.mode]+(v.advance.mode!=='allow'?' · '+v.advance.threshold+'+':''):'COD allowed',
     brand!=='default'?`<button data-policy="${esc(brand)}">Edit</button>`:'Base rule']);
   return `<div class="panels"><article class="wide"><h2>Brand permissions</h2><p>Changes apply to this workspace. The agent checks permissions again before writing.</p>
-    ${table(['Brand','Tone','Languages','Allowed actions','Settings'],rows)}</article>
+    ${table(['Brand','Tone','Languages','Allowed actions','Payment · failed attempts','Settings'],rows)}</article>
     <article><h2>Delivery calendar</h2><p>Available dates in India</p><div class="datechips">${session.dates.map(d=>`<span>${d}</span>`).join('')}</div>
       <p>Morning, afternoon and evening. Sundays are excluded.</p></article>
     <article><h2>Contact policy</h2><p>One reminder, then desk review. A caller with recorded consent may receive the reminder by phone instead. STOP blocks outbound contact across shipments.</p></article></div>`;
@@ -148,7 +181,7 @@ function lab() {
   </div>`;
 }
 function paint() {
-  const html=({insights,policies,ledger,lab})[showing]?.()||'';
+  const html=({insights,policies,ledger,lab,scenarios:()=>gallery(settings,group)})[showing]?.()||'';
   if (html===lastHtml) return;
   const scroll=[...extra.querySelectorAll('.scrolltable')].map(x=>[x.scrollLeft,x.scrollTop]);
   lastHtml=html;
@@ -159,6 +192,14 @@ extra.addEventListener('click',async e=>{
   const b=e.target.closest('button');
   if (!b) return;
   const d=b.dataset;
+  if (d.group) {group=d.group;paint();return;}
+  if (d.launch&&!launching) {
+    b.disabled=launching=true;
+    try {await settings.startSimulation({scenario:d.launch,lang:$(d.launch+'-lang')?.value});}
+    catch (err) {settings.toast(err.message);}
+    finally {b.disabled=launching=false;}
+    return;
+  }
   if (b.id==='rates') return editCosts(settings.session.stats);
   if (d.policy) return policyEditor(d.policy);
   if (d.open) return settings.open(d.open);

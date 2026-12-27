@@ -30,6 +30,8 @@ export async function seed(desk,{synthetic=false}={}) {
     for (let i=35;i>=0;i--) {
       at=current-(i+1)*78000;
       const c=desk.ingest(sample(i,undefined,undefined,at));
+      c.synthetic=true;
+      desk.persist(c);
       const reply=async t=>{at+=Math.min(45000,i*10000); await desk.receive(c.id,t);};
       if (i===0) {
         at+=24000;

@@ -4,6 +4,10 @@
     "languages": ["en", "hi", "ta", "hinglish"],
     "actions": ["reattempt", "address_update", "rto", "prepaid"]
   },
+  "Asha Studio": { "advance": { "mode": "mandatory", "threshold": 1, "addressExempt": true, "courierExempt": true, "allowOverride": true } },
+  "Nila Home": { "advance": { "mode": "mandatory", "threshold": 2, "allowOverride": true, "courierExempt": true } },
+  "Kaveri Goods": { "advance": { "mode": "recommend", "threshold": 1 } },
+  "Mango Market": { "advance": { "mode": "allow", "threshold": 1 } },
   "Wakefit": { "tone": "concise" },
   "boAt": { "tone": "warm" },
   "Trial • Essentials": {

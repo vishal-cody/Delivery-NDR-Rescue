@@ -1,0 +1,18 @@
+[
+  ["en","I should be home once my shift is over. Could the courier bring the package then?","evening"],
+  ["en","Is dropping it by at lunchtime possible for you?","afternoon"],
+  ["en","I could come home before lunch, is bringing the parcel then possible?","morning"],
+  ["en","I can do either morning or evening, which is available?","clarify"],
+  ["hinglish","Bhai office se chhutti ke baad hi ghar pe milunga, tab parcel dena.","evening"],
+  ["hinglish","Nashta karne ke baad hi delivery kar paoge, bhai?","morning"],
+  ["hinglish","Mujhe COD hi chahiye, UPI nahi. Kal dopahar chalega.","afternoon"],
+  ["hinglish","Kal ya parso, shaam mein koi time hai kya?","clarify"],
+  ["hi","मैं काम खत्म होने के बाद ही घर आ सकता हूँ। तब आएँ?","evening"],
+  ["hi","दोपहर का खाना खाने के बाद आइएगा।","afternoon"],
+  ["hi","क्या किसी से बात हो सकती है जो मदद करे?","handoff"],
+  ["hi","मुझे नहीं पता कि मैं कब आ सकता हूँ।","clarify"],
+  ["ta","வேலை முடிந்து வீட்டில் இருப்பேன். அப்போது பார்சல் கொண்டு வர முடியுமா?","evening"],
+  ["ta","காலை உணவுக்குப் பிறகு வீட்டுக்கு வாருங்கள்.","morning"],
+  ["ta","பணம் கையில் இல்லை. ஆன்லைனில் கட்ட இணைப்பு தர முடியுமா?","prepaid"],
+  ["ta","அந்த நேரம் வேண்டாம். மதியம் மட்டும் எடுத்துக் கொண்டு வாருங்கள்.","afternoon"]
+]

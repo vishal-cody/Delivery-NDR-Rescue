@@ -5,6 +5,9 @@ import { say, languages } from './words.js';
 import * as n from './understand.js';
 import {VoiceReminders} from './voice.js';
 import { Interpreter } from './interpret.js';
+import {paymentState,checkoutLine,cancelPending,capturePreference,continueBooking} from './payments.js';
+import {observe} from './copilot.js';
+import {suggest} from './assist.js';
 
 export const reasons=['CUSTOMER_NOT_REACHABLE','ADDRESS_ISSUE','CUSTOMER_REFUSED','COD_NOT_READY','FUTURE_DELIVERY_REQUESTED'];
 const minutes=60000;
@@ -13,13 +16,16 @@ const addressKeys=['line1','landmark','pincode'];
 const languageCode={hing:'hinglish',hi:'hi',en:'en',hinglish:'hinglish',ta:'ta'};
 function opening(c,policy) {
   let key=c.reason;
+  const payment=paymentState(c,policy);
   if (key==='COD_NOT_READY' && !policy.actions.includes('prepaid')) key='when';
   if (key==='ADDRESS_ISSUE' && !policy.actions.includes('address_update')) key='when';
   const blocked=(key==='CUSTOMER_REFUSED'&&!policy.actions.includes('rto')) ||
     (!policy.actions.includes('reattempt') && !['ADDRESS_ISSUE'].includes(key));
   if (blocked) key='restricted';
-  return [policy.tone==='warm'?say(c,'hello'):'',say(c,'intro'),say(c,key),
-    ['CUSTOMER_NOT_REACHABLE','FUTURE_DELIVERY_REQUESTED','when'].includes(key)?say(c,'slots'):'',
+  return [policy.tone==='warm'?say(c,'hello'):'',say(c,'intro'),
+    payment.locked&&!['ADDRESS_ISSUE','CUSTOMER_REFUSED','restricted'].includes(key)?say(c,'missed'):say(c,key),
+    !payment.locked&&['CUSTOMER_NOT_REACHABLE','FUTURE_DELIVERY_REQUESTED','when'].includes(key)?say(c,'slots'):'',
+    payment.locked||payment.recommended?checkoutLine(c,payment):'',
     c.unknown?policy.languages.map(lang=>({en:'English',hi:'हिन्दी',hinglish:'Hinglish',ta:'தமிழ்'})[lang]).join(' · '):''].filter(Boolean).join(' ');
 }
 
@@ -36,14 +42,30 @@ export class Desk {
     for (const c of store.all()) this.indexCase(c);
   }
   rules(c) {return this.policies.get(c.tenant,c.brand);}
+  payment(c) {return paymentState(c,this.rules(c));}
   async setPolicy(tenant,brand,rule) {
     if (!Object.hasOwn(this.policies.list(tenant,[...this.cases.values()].filter(c=>c.tenant===tenant)),brand)) throw new Failure(404);
     const next=await this.policies.set(tenant,brand,rule,this.now());
     for (const c of this.cases.values()) {
-      if (c.tenant!==tenant || c.brand!==brand || !c.proposal) continue;
-      if (next.actions.includes(c.proposal.action) && next.languages.includes(c.lang)) continue;
+      if (c.tenant!==tenant || c.brand!==brand || closed.has(c.state)) continue;
+      if (!c.proposal&&!c.voice&&!c.pay&&!c.exception&&!c.draft.slot&&!c.draft.date) continue;
       await this.serial(c.id,row=>{
-        if (row.proposal && row.state==='confirm') this.handoff(row,'Brand policy changed');
+        if (closed.has(row.state)) return;
+        const current=this.rules(row);
+        if (row.pay?.state==='pending') {
+          cancelPending(this,row);
+          this.send(row,say(row,'demoCancelled'));
+        }
+        if (row.proposal && row.state==='confirm' &&
+          (!current.actions.includes(row.proposal.action)||!current.languages.includes(row.lang)))
+          return this.handoff(row,'Brand policy changed');
+        if (['menu','confirm','offered'].includes(row.voice?.stage)) {
+          this.voice.end(row);
+          return this.handoff(row,'Voice offer expired after policy update');
+        }
+        if (this.payment(row).locked&&row.state!=='human'&&row.state!=='review'&&
+            (row.proposal?.action==='reattempt'||row.draft.slot||row.draft.date))
+          this.requirePayment(row,row.draft);
       });
     }
     return next;
@@ -138,6 +160,7 @@ export class Desk {
     return c;
   }
   handoff(c,label,reply='handoff') {
+    cancelPending(this,c);
     c.state='review'; c.owner=null; c.proposal=null; c.reviewReason=label;
     this.log(c,label);
     if (reply) this.send(c,say(c,reply));
@@ -145,7 +168,16 @@ export class Desk {
   summary(c,{action,payload:p}) {
     return {date:p.date,slot:action==='reattempt'?say(c,p.slot):'',address:[p.line1,p.landmark,p.city,p.pincode].join(', ')};
   }
+  requirePayment(c,{date,slot}={}) {
+    capturePreference(c,date,slot);
+    c.proposal=null;c.draft={};c.state='active';c.asking=null;
+    this.log(c,'Booking paused · payment check');
+    this.send(c,checkoutLine(c,this.payment(c)));
+  }
   propose(c,action,payload) {
+    if (action==='reattempt'&&this.payment(c).locked) return this.requirePayment(c,payload);
+    if (action==='prepaid'&&this.payment(c).available) return this.send(c,checkoutLine(c,this.payment(c)));
+    if (action==='rto'||action==='address_update') cancelPending(this,c);
     if (!this.rules(c).actions.includes(action) || (action==='prepaid' && c.mode!=='COD')) {
       return this.handoff(c,'Action requires desk review');
     }
@@ -208,13 +240,18 @@ export class Desk {
     this.store.put('block:'+c.contact,true);
     for (const other of this.cases.values()) if (other.contact===c.contact) {
       this.voice.end(other);
+      cancelPending(this,other);
       other.state='stopped'; other.proposal=null; other.owner=null;
       this.log(other,'Opt-out · all messages suppressed'); this.persist(other);
     }
     return this.commit(c,{action:'opt_out',payload:{}},defer);
   }
-  async receive(id,raw,revision) {
-    return this.serial(id,async c=>{
+  async receive(id,raw,revision,assisted=false) {
+    return this.serial(id,c=>this.respond(c,raw,revision,assisted));
+  }
+  // Callers already holding the contact queue can check their turn revision
+  // and run the same business logic in a single critical section.
+  async respond(c,raw,revision,assisted=false) {
       if (this.stopped(c)) return;
       const t=n.normalize(raw);
       if (revision!==undefined && revision!==c.messages.length && !n.optout.test(t)) throw new Failure(409);
@@ -225,10 +262,15 @@ export class Desk {
       if (languages.includes(lang) && this.rules(c).languages.includes(lang)) c.lang=lang;
       if (n.optout.test(t)) return this.optOut(c);
       this.voice.end(c);
-      if (c.state==='human' || c.state==='review') return;
+      if (c.state==='human' || c.state==='review') {
+        if (!n.abusive.test(t)&&!n.money.test(t)&&!n.offTopic.test(t)) observe(c,t,this.now());
+        return;
+      }
       if (closed.has(c.state)) {
         const change=n.schedule(t,this.now());
-        if (c.state==='resolved' && !n.affirmative(t) && (change.date || change.slot ||
+        // A complaint can name both the requested and booked windows.
+        // An ambiguous schedule after verification needs human review.
+        if (c.state==='resolved' && !n.affirmative(t) && (change.date || change.slot || change.ambiguous ||
             n.addressCue.test(t) || n.refuse.test(t) || n.help.test(t) ||
             /wrong|mistake|change|instead|गलत|தவறு|galat|cancel/i.test(t)))
           { c.disputed=true; this.handoff(c,'Customer disputed a verified action'); }
@@ -236,10 +278,12 @@ export class Desk {
       }
       if (!this.rules(c).languages.includes(lang)) return this.handoff(c,'Language requires specialist');
       if (n.abusive.test(t)) {
+        cancelPending(this,c);
         c.state='closed'; c.proposal=null; c.outcome='close_politely';
         this.send(c,say(c,'abuse')); this.log(c,'Closed after abuse'); return;
       }
-      if (n.help.test(t)) return this.handoff(c,'Requested a person');
+      if (n.help.test(t.replace(/(?:delivery )?agent (?:did|had|didn|was|couldn|never)/gi,'')))
+        return this.handoff(c,'Requested a person');
       const pending=c.proposal;
       if (pending && n.affirmative(t)) {
         this.log(c,'Customer confirmed · '+pending.action);
@@ -249,70 +293,102 @@ export class Desk {
       c.state='active';
       c.outcome=null;
       if (n.money.test(t)) {
-        c.outcome='no_promise'; c.draft={}; c.asking=null;
+        c.outcome='no_promise'; c.draft={}; c.asking=null;c.preference=null;delete c.assisted;
         this.log(c,'Commercial request declined');
         return this.send(c,say(c,'policy'));
       }
-      let {date,slot,ambiguous,correction,clock}=n.schedule(t,this.now());
+      if (n.offTopic.test(t)) return this.redirect(c);
+      const signal=observe(c,t,this.now());
+      if (signal.mismatch&&!c.mismatchLogged) {
+        c.mismatchLogged=true;this.log(c,'Courier report flagged for human review');
+      }
+      let {date,slot,ambiguous,correction,clock,cash,online}=signal;
+      const payment=this.payment(c);
+      if (slot&&slot!==c.draft.slot) delete c.assisted;
       if (n.priorPayment.test(t)) return this.handoff(c,'Customer reports prior payment');
       if (n.newCity.test(t)) return this.handoff(c,'Potential city change');
-      const cash=n.cash.test(t);
       const paymentContext=!n.onlineMention.test(t)||n.paymentVerb.test(t);
-      const online=!cash && paymentContext && n.pay.test(t);
+      if (signal.either) return this.redirect(c,payment.locked?'clarify':'whichPay');
+      if (ambiguous) return this.redirect(c,'clarify');
+      if ((pending && n.negative.test(t)) || signal.negated || n.unsure.test(t))
+        return this.redirect(c,'clarify');
       if (!online && !date && !slot && n.cashUnavailable.test(t) && c.mode==='COD') {
+        if (payment.locked||payment.recommended) return this.send(c,checkoutLine(c,payment));
         c.draft={}; c.asking=null;
         return this.send(c,say(c,this.rules(c).actions.includes('prepaid')?'COD_NOT_READY':'when'));
       }
       if (cash && !date && !slot && c.mode==='COD') {
+        if (payment.locked) return this.requirePayment(c);
+        if (payment.paid) return this.send(c,say(c,'demoPaid'));
+        if (c.preference) return continueBooking(this,c);
         c.draft={};c.asking=null;
         this.log(c,'Customer prefers cash on delivery');
         return this.send(c,say(c,'keepCash')+' '+say(c,'when')+' '+say(c,'slots'));
       }
-      if ((pending && n.negative.test(t)) || (!correction && !cash && n.negated.test(t)) || n.unsure.test(t)) {
-        c.draft={}; c.asking=null;
-        return this.send(c,say(c,'redirect'));
-      }
       if (c.asking && (n.affirmative(t) || n.negative.test(t))) return this.address(c,t);
       if (/^(?:english|hindi|tamil|hinglish|हिंदी|हिन्दी|தமிழ்)$/i.test(t)) return this.send(c,opening(c,this.rules(c)));
-      if (n.offTopic.test(t) || ambiguous) return this.redirect(c);
       let intent=n.predict(t);
-      const cancel=(!correction && !cash && n.refuse.test(t)) || (c.reason==='CUSTOMER_REFUSED' && n.negative.test(t));
+      if (signal.denies||signal.missed||signal.changed) intent='reattempt';
+      const cancel=(!signal.denies&&!correction&&!cash&&n.refuse.test(t)) ||
+        (c.reason==='CUSTOMER_REFUSED' && n.negative.test(t));
       const address=n.addressCue.test(t);
-      if (intent==='redirect' && paymentContext && !pending && !address && !c.asking && !cancel && !online &&
-          !cash && !date && !slot && !n.affirmative(t) && !n.negative.test(t)) {
-        const guess=await this.ai.classify(t,c.lang);
-        if (guess.state!=='skipped') {
-          this.log(c,'Intent model · '+guess.state);
-          if (guess.state!=='limited') c.modelCalls=(c.modelCalls||0)+1;
-        }
-        if (guess.state==='suggested') {
+      if (c.preference && /^(?:delivery )?(?:slot|reschedule|naya time|समय|நேரம்)[. !]*$/i.test(t))
+        return continueBooking(this,c);
+      const indirect=/after (?:work|lunch|breakfast|my shift)|get off work|kaam ke baad|काम के बाद|வேலை முடிந்த/i.test(t);
+      if ((intent==='redirect'||indirect) && paymentContext && (!pending||indirect) && !address && !c.asking && !cancel && !online &&
+          !cash && (!date||indirect) && !slot && !n.affirmative(t) && !n.negative.test(t)) {
+        const guess=await suggest(this,c,t,pending,assisted);
+        if (guess) {
           intent=guess.topic;
-          if (intent==='reattempt') slot=guess.slot;
-          if (intent==='cash') return this.send(c,say(c,c.mode==='COD'?'keepCash':'redirect')+' '+say(c,'when'));
+          if (intent==='reattempt'&&guess.slot) {
+            slot=guess.slot;c.assisted=guess.provider;
+            online=guess.secondary==='prepaid';
+          }
+          if (intent==='cash') return payment.locked?this.requirePayment(c):
+            this.send(c,say(c,c.mode==='COD'?'keepCash':'redirect')+' '+say(c,'when'));
           if (intent==='no_promise') {
             c.outcome='no_promise';c.draft={};
             return this.send(c,say(c,'policy'));
           }
+        } else if (indirect) {
+          // A vague phrase is not eligibility for a slot. Preserve an explicit
+          // day but ask the customer which window works when AI is unavailable.
+          c.draft={date:date||c.draft.date};delete c.assisted;
+          if (payment.locked) return this.requirePayment(c,c.draft);
+          if (c.draft.date&&!n.dates(this.now()).includes(c.draft.date)) return this.invalidDate(c);
+          return this.send(c,say(c,c.draft.date?'slots':'when')+(c.draft.date?'':' '+say(c,'slots')));
         }
       }
       if (intent==='handoff') return this.handoff(c,'Requested support');
-      if ((cancel && (online||date||slot)) || (online && (address||date||slot))) return this.redirect(c);
+      if ((cancel && (online||date||slot)) || (online && address)) return this.redirect(c);
       if (cancel || (intent==='rto' && !date && !slot)) {
-        c.draft={}; return this.propose(c,'rto',{reason:'customer_refused'});
+        c.draft={};c.preference=null;delete c.assisted;
+        return this.propose(c,'rto',{reason:'customer_refused'});
       }
-      if (online || (!cash && paymentContext && intent==='prepaid' && !date && !slot)) {
+      if (online&&!payment.paid&&(date||slot)) {
+        capturePreference(c,date,slot);c.draft={};
+        if (payment.locked||payment.available)
+          return this.send(c,(signal.mismatch?say(c,'noted')+' ':'')+checkoutLine(c,payment));
+        c.outcome='redirect';
+        return this.send(c,say(c,'both'));
+      }
+      if (!payment.paid&&(online || (!cash && paymentContext && intent==='prepaid' && !date && !slot))) {
+        if (payment.pending||payment.available) return this.send(c,checkoutLine(c,payment));
         c.draft={}; return this.propose(c,'prepaid',{mode:'prepaid'});
       }
       if (address || intent==='address_update' || (!date && !slot &&
           (c.asking || pending?.action==='address_update' || c.reason==='ADDRESS_ISSUE' && /\d/.test(t)))) {
+        if (payment.pending) return this.send(c,checkoutLine(c,payment));
         if (c.draft.date || c.draft.slot) c.draft={};
+        delete c.assisted;c.preference=null;
         return this.address(c,t);
       }
-      if (date || slot || intent==='reattempt' || n.affirmative(t) ||
+      if (date || slot || intent==='reattempt' || n.affirmative(t) || (online&&payment.paid) ||
           /\b(deliver|reschedule|chahiye|retry)\b|चाहिए|வேண்டும்/i.test(t)) {
         c.asking=null;
+        if (payment.locked) return this.requirePayment(c,{date,slot});
         const draft={date:date||c.draft.date,slot:slot||c.draft.slot,clock:slot?clock:c.draft.clock};
-        c.draft=draft;
+        c.draft=draft;c.preference=null;
         if (draft.date && !n.dates(this.now()).includes(draft.date)) return this.invalidDate(c);
         if (!draft.date || !draft.slot) {
           const key=draft.date?'slots':draft.slot?'day':'when';
@@ -321,14 +397,13 @@ export class Desk {
         return this.propose(c,'reattempt',{date:draft.date,slot:draft.slot,note:'Customer confirmed in Dellivery chat'});
       }
       this.redirect(c);
-    });
   }
-  redirect(c) {
-    c.draft={}; c.asking=null;
+  redirect(c,key='redirect') {
+    c.draft={}; c.asking=null;c.preference=null;delete c.assisted;
     c.outcome='redirect';
     c.misses=(c.misses||0)+1;
     if (c.misses>=3) return this.handoff(c,'Clarification limit reached');
-    this.send(c,say(c,'redirect'));
+    this.send(c,say(c,key));
   }
   invalidDate(c) {
     c.proposal=null; c.state='active'; delete c.draft.date;
@@ -337,6 +412,9 @@ export class Desk {
   }
   async commit(c,{action,payload},defer=false) {
     if (action!=='opt_out') {
+      if (action==='reattempt'&&this.payment(c).locked) return this.requirePayment(c,payload);
+      if (action==='prepaid'&&(this.payment(c).available||this.payment(c).paid||this.payment(c).pending))
+        return this.handoff(c,'Payment state changed');
       if (!this.rules(c).actions.includes(action) || !this.rules(c).languages.includes(c.lang) || this.stopped(c) || c.operations.some(o=>o.action!=='opt_out'))
         return this.handoff(c,'Blocked a conflicting operation');
       if (action==='reattempt' && !n.dates(this.now()).includes(payload.date)) return this.invalidDate(c);
@@ -344,6 +422,7 @@ export class Desk {
     // Write-ahead journal. A restart can replay this exact intent, including its key.
     const key=this.store.ref(JSON.stringify([c.tenant,c.ndr,action,payload]));
     const op={key,action,payload,phase:'prepared',created:this.now()};
+    if (action==='reattempt'&&c.assisted&&c.analysis?.suggestion?.slot===payload.slot) op.assisted=c.assisted;
     c.operations.push(op);
     c.proposal=null;
     if (action!=='opt_out') c.state='syncing';
@@ -378,7 +457,8 @@ export class Desk {
         ['REATTEMPT_SCHEDULED','RTO_CONFIRMED','DELIVERED'].includes(snapshot?.status));
       if (conflict && !matches(op,snapshot)) trace('Read-back conflict · automatic replay blocked');
       else if (!snapshot || !matches(op,snapshot)) {
-        if (!opt && (this.stopped(c) || (op.action==='reattempt' && !n.dates(this.now()).includes(op.payload.date))))
+        if (!opt && (this.stopped(c) || !this.rules(c).actions.includes(op.action) ||
+             (op.action==='reattempt' && (this.payment(c).locked||!n.dates(this.now()).includes(op.payload.date)))))
           throw new Failure(409);
         try {
           await tms.write(c.awb,op,trace);
@@ -453,6 +533,7 @@ export class Desk {
   }
   async tick() {
     const due=this.now();
+    this.voice.calls.purge(due);
     for (const c of this.cases.values()) {
       if (c.operations.some(op=>op.phase==='prepared') && !this.queue.has(c.contact)) {
         await this.reconcile(c.id);
@@ -460,14 +541,15 @@ export class Desk {
       if (this.voice.expired(c,due)) {
         await this.serial(c.id,row=>{
           if (!this.voice.expired(row,due)) return;
+          if (row.voice.stage==='offered') return this.voice.miss(row);
           this.voice.end(row);
           this.handoff(row,'Voice reminder timed out',null);
         });
       }
-      if (c.state!=='waiting' || c.replied) continue;
+      if (c.state!=='waiting' || c.replied || this.voice.calls.active(c)) continue;
       if (due-(c.reminded||c.created)<(c.reminded?this.escalate:this.reminder)*minutes) continue;
       await this.serial(c.id,async row=>{
-        if (row.state!=='waiting' || row.replied || this.stopped(row)) return;
+        if (row.state!=='waiting' || row.replied || this.stopped(row) || this.voice.calls.active(row)) return;
         if (!row.reminded && due-row.created>=this.reminder*minutes) {
           if (await this.voice.begin(row,'live')) return;
           row.reminded=due; this.send(row,say(row,'reminder'));
@@ -486,6 +568,7 @@ export class Desk {
       if (this.stopped(c) || c.state==='syncing') throw new Failure(409);
       if (command==='take' && (!c.owner || c.owner===owner)) {
         this.voice.end(c);
+        cancelPending(this,c);
         c.reviewReason||='Manual takeover';
         c.owner=owner; c.state='human'; c.proposal=null; c.draft={}; c.asking=null;
         this.log(c,'Human takeover · automation paused'); return;
@@ -498,6 +581,7 @@ export class Desk {
       if (command==='resume') {
         c.owner=null; c.state=c.disputed?'review':c.resolved?'resolved':c.operations.length?'review':c.replied?'active':'waiting';
         this.log(c,'Desk released case');
+        if (c.state==='active' && (c.preference||this.payment(c).locked)) return continueBooking(this,c);
         if (c.state==='active') this.send(c,say(c,'redirect'));
         return;
       }

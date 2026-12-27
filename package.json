@@ -8,10 +8,13 @@
   },
   "scripts": {
     "start": "node src/server.js",
+    "pilot": "node --env-file-if-exists=.env.local scripts/pilot.js",
     "build": "node scripts/check-static.js",
     "test": "node --test test/*.test.js",
     "eval": "node scripts/replay.js",
     "challenge": "node scripts/replay.js --challenges",
+    "holdout": "node scripts/holdout.js",
+    "trial:check": "node scripts/trial.js",
     "cohort": "node scripts/cohort.js",
     "probe": "node scripts/probe.js",
     "smoke": "node scripts/sandbox.js"
