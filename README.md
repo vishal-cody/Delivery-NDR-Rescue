@@ -38,6 +38,16 @@ Relay polls the transport management system (TMS) for open reports and starts a 
 
 A [local classifier](src/understand.js) identifies intent. The [agent](src/agent.js) checks brand rules, collects missing details and asks the customer to confirm the exact change. Relay then sends the instruction and checks what the TMS actually saved. See the [AI usage log](AI_USAGE_LOG.md).
 
+## How brands can use prepayment to reduce repeat delivery failures
+
+In the pilot pack, **245 deliveries failed because the customer didn’t have cash ready**. Sending a rider back at a different time can leave the same problem unresolved. Relay lets each brand decide when to offer online payment before another trip.
+
+In [Policies](https://relay-ndr-pilot.onrender.com/#policies), brands can keep cash on delivery (COD) available, recommend prepayment while still accepting cash, or require prepayment before another attempt. They can start the rule after the **first, second or third failed attempt** and exempt address issues or verified courier errors.
+
+**Try it** · Open [Second failure & retry](https://relay-ndr-pilot.onrender.com/#scenarios) for Nila Home. Fail the demo payment and the calendar stays locked. Retry successfully and the customer can choose and confirm a new slot. Payment alone never books a courier.
+
+The demo simulates checkout. The TMS sandbox sends a payment link. To test whether the [policy](src/payments.js) helps, we would compare the share of eligible orders delivered on the next attempt against a group that keeps COD. We would also track how many customers abandon checkout.
+
 ## Try to book the same shipment twice
 
 At kick-off, Dellivery described a retry that put the same shipment on a courier’s run twice. To test our fix, open [Try scenarios](https://relay-ndr-pilot.onrender.com/#scenarios) → **Lost TMS response** → **Start scenario**.
@@ -147,7 +157,7 @@ The checklist maps the **100 core points** and **up to 30 bonus points** to the 
 
 **G1 · Evaluation and cost.** [Eval lab](https://relay-ndr-pilot.onrender.com/#lab) replays the supplied conversations. [Insights](https://relay-ndr-pilot.onrender.com/#insights) lets operators change cost assumptions.
 
-**G2 · Brand configuration.** The [Policies panel](https://relay-ndr-pilot.onrender.com/#policies) controls each brand’s tone, languages, permitted actions and advance-payment threshold.
+**G2 · Brand configuration.** Each brand controls tone, languages, permitted actions and [when to recommend or require prepayment](#how-brands-can-use-prepayment-to-reduce-repeat-delivery-failures). [Nila Home requires prepayment after two failures, while Mango Market keeps COD available](brands.json).
 
 ### Why Relay stands out
 
