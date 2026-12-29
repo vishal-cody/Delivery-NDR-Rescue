@@ -2,7 +2,7 @@
 
 **A multilingual AI agent for failed cash-on-delivery orders.** Relay asks the customer what went wrong in a WhatsApp-style web chat, confirms the fix and writes it back to Dellivery’s transport system. The operations team can follow every conversation and take over when needed.
 
-[**Try the live demo · No login**](https://relay-ndr-pilot.onrender.com/#scenarios) · [Four-minute walkthrough](docs/walkthrough.md) · [Architecture](ARCHITECTURE.md) · [Run locally](#local-setup) · [Evaluator API](#evaluator-contract) · [Evaluation checklist](#evaluation-checklist)
+[**Try the live demo · No login**](https://relay-ndr-pilot.onrender.com/#scenarios) · [Four-minute walkthrough](docs/walkthrough.md) · [Architecture](ARCHITECTURE.md) · [AI and voice](#how-relay-uses-gemini-elevenlabs-and-twilio) · [Run locally](#local-setup) · [Evaluator API](#evaluator-contract) · [Evaluation checklist](#evaluation-checklist)
 
 ## The problem at Dellivery
 
@@ -38,6 +38,34 @@ Relay polls the transport management system (TMS) for open reports and starts a 
 
 A [local classifier](src/understand.js) identifies intent. The [agent](src/agent.js) checks brand rules, collects missing details and asks the customer to confirm the exact change. Relay then sends the instruction and checks what the TMS actually saved. See the [AI usage log](AI_USAGE_LOG.md).
 
+## How Relay uses Gemini, ElevenLabs and Twilio
+
+Customers can describe a time in their own words, hear the proposed slot or respond to a reminder. **Only the customer can confirm a delivery change.** Relay checks the brand policy and verifies the saved instruction with the TMS.
+
+The ₹0 demo can reuse cached Gemini suggestions and ElevenLabs clips. It makes no new requests to either service and places no phone calls. The evaluator uses local interpretation.
+
+### Gemini helps interpret indirect requests
+
+In an earlier test, Gemini interpreted “Could you come by after work please?” as a request for **evening**. Relay kept the time suggestion but [discarded an unsupported claim](src/assist.js) that the courier had missed the visit. The [interpreter](src/interpret.js) filters out sensitive messages and passes only approved words and delivery context to the model.
+
+In a [16-case experiment](docs/verification.md#unfamiliar-synthetic-conversations), Relay matched **7/16** expected outcomes locally and **13/16** when Gemini assisted on seven selected turns. The sample was too small to estimate production accuracy.
+
+**Try it** · In [Try scenarios](https://delivery-ndr-rescue-ruddy.vercel.app/#scenarios), start **When work finishes** and select **Send example**. Without a matching suggestion, Relay asks the customer to choose a window.
+
+### ElevenLabs gives customers a spoken read-back
+
+In an earlier Hindi test, the [ElevenLabs text-to-speech integration](src/providers.js) turned a confirmation into audio with word highlighting. Customers could replay it to check the day and time before agreeing. The demo reuses a clip only when the voice, model, language and prompt match exactly. Otherwise, it falls back to [browser speech](public/output.js).
+
+**Try it** · Open [Talk to AI Agent](https://delivery-ndr-rescue-ruddy.vercel.app/#call) → **Use text instead**. Choose an available day, request evening, change it to morning and select **Replay**. The audio label shows **Cached · ElevenLabs** or **Browser voice**. See the [voice and privacy guide](docs/voice.md).
+
+### Twilio prototype for unanswered chats
+
+We prototyped a single phone reminder so customers could respond by speaking or pressing a key. We [couldn’t verify custom outbound call control](docs/trial.md) on the trial account, so the live reminder runs in the browser.
+
+**Try it** · In [Try scenarios](https://delivery-ndr-rescue-ruddy.vercel.app/#scenarios), start **Multilingual reminder** → **Simulate no reply** → **No answer · Send to desk**. The desk receives the case for review.
+
+**Test the Twilio prototype** · After [local setup](#local-setup), run `npm run trial:check`. The [offline test](scripts/trial.js) uses [signed callbacks](scripts/trial-fixture.js), simulated speech and keypad input for `<Gather>`, and a silent MP3 for `<Play>`. In each of the four languages, it rejects a stale confirmation and verifies one corrected booking.
+
 ## How brands can use prepayment to reduce repeat delivery failures
 
 In the pilot pack, **245 deliveries failed because the customer didn’t have cash ready**. Sending a rider back at a different time can leave the same problem unresolved. Relay lets each brand decide when to offer online payment before another trip.
@@ -63,7 +91,7 @@ At kick-off, Dellivery described a retry that put the same shipment on a courier
 
 - **Public demo** · No login. Each room has 36 synthetic cases and 11 scenarios. **Open chat** creates a customer view for one shipment. Use fictional data. Rooms expire after 30 minutes of inactivity or a restart.
 - **Sandbox** · Only the [evaluator API](#evaluator-contract) and configured private desk use the TMS sandbox. Public rooms simulate writes and PIN checks. Private operators use `OPS_TOKEN` where configured.
-- **Voice and payments** · [Browser voice](https://relay-ndr-pilot.onrender.com/#call) and demo UPI simulate calls and payments. The [₹0 pilot](docs/trial.md) makes no phone calls or new Gemini or ElevenLabs requests.
+- **Voice and payments** · The [browser voice demo](#how-relay-uses-gemini-elevenlabs-and-twilio) simulates a call. Demo UPI moves no money.
 - **Render Free** · Sleep can delay reminders. If the first request returns 502, allow a minute for the [health check](https://relay-ndr-pilot.onrender.com/healthz) to respond and reload.
 
 ## What we verified
